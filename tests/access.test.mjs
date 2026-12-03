@@ -435,8 +435,8 @@ test("a reply that the app cannot read becomes a fixed sentence", async () => {
   // The review screen needs the name and the number of every step.
   const step = { caseStepId: 1, name: "Company Identity", status: "PASSED" };
   for (const groups of [
-    [{ steps: [step] }], [{ group: null, steps: [step] }], [{ group: "Identity" }], [{ group: "Identity", steps: [{}] }],
-    [{ group: "Identity", steps: [step, { ...step, name: undefined }] }], [{ group: "Identity", steps: [{ ...step, caseStepId: "1" }] }],
+    [null], [{ steps: [step] }], [{ group: 5, steps: [step] }], [{ group: "Identity" }], [{ group: "Identity", steps: null }], [{ group: "Identity", steps: [{}] }],
+    [{ group: "Identity", steps: [step, { ...step, name: undefined }] }], [{ group: "Identity", steps: [{ ...step, name: 5 }] }], [{ group: "Identity", steps: [{ ...step, caseStepId: "1" }] }],
   ]) {
     kycApi.reset();
     kycApi.fault = (method, p) => (p === `/v2/CaseSteps/${CASE}` ? [200, JSON.stringify(groups)] : null);
@@ -455,6 +455,7 @@ test("a reply that the app cannot read becomes a fixed sentence", async () => {
 test("a problem with the token or the network does not show its text", async () => {
   for (const fault of [[200, "<html>SECRET</html>"], [200, "{}"], [400, "SECRET"], [500, "<html>SECRET</html>"], new TypeError("fetch failed SECRET")]) {
     const app = await startApp();
+    kycApi.reset();
     kycApi.fault = (method, p) => (p === "/connect/token" ? fault : null);
     for (const [method, url, body] of [
       ["GET", `/api/cases/${CASE}`],

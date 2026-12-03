@@ -8,6 +8,10 @@
 
 const MAX_LENGTH = 300;
 
+/** For HTTP 429. It says nothing about the credentials, because they are not the cause. */
+export const TOO_MANY_REQUESTS =
+  "This app sent more requests than the KYC API allows in a minute. Wait a minute, then try again.";
+
 function text(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const t = value.trim();
@@ -21,6 +25,8 @@ export function apiErrorMessage(status: number, body: string): string {
       ? `The KYC API could not answer (HTTP ${status}). Try again in a moment.`
       : `The KYC API refused the request (HTTP ${status}).`;
   if (status >= 500) return fallback;
+  // The sandbox also answers 429 when an account has too many cases. Waiting does not help then.
+  if (status === 429 && !body.includes("SANDBOX_CASE_LIMIT")) return TOO_MANY_REQUESTS;
   let data: any;
   try {
     data = JSON.parse(body);

@@ -138,6 +138,22 @@ async function reviewAll() {
 }
 const passed = [outcome(1, "PASSED"), outcome(2, "PASSED")];
 
+test("a whole application and review with pasted credentials uses one token", async () => {
+  await open();
+  await click("Connect your sandbox");
+  await type("sbx_…", "tenant-b");
+  await type("••••••••", "b");
+  await click("Connect");
+  await see("Your sandbox · tenant-b");
+  await application();
+  await reviewAll();
+  await click("Close the case");
+  await see("has been approved");
+  assert.ok(kycApi.requests.length > 20, "the app called the API many times");
+  // The first one was for the app's own credentials, before the visitor connected.
+  assert.equal(kycApi.tokenRequests, 2);
+});
+
 test("the decision is shown as the API returned it", async () => {
   for (const [decision, text] of [
     ["Accepted", "has been approved"],
@@ -265,6 +281,57 @@ test("a new step is never shown without its AML match", async () => {
   await click("Passed", 0);
   await see("3 of 5 steps have an outcome.");
   assert.match(page(), /NEW MATCH/);
+});
+
+test("when the list cannot be read again, the screen says that it may be out of date", async () => {
+  await apply();
+  await see("2 of 4 steps have an outcome.");
+  const alert = () => until("the message", () => document.querySelector("[role=alert]"));
+  const fail = (methods) => (kycApi.fault = (method) => (methods.includes(method) ? [429, "{}"] : null));
+
+  fail(["GET"]);
+  await click("Passed", 0);
+  assert.match((await alert()).textContent, /^The outcome was saved, but the list could not be read again, so it may be out of date\. .*Wait a minute/);
+  assert.equal(marked("Company Identity"), null, "the screen still shows the old list");
+  kycApi.fault = null;
+  await click("Read the list again");
+  await see("3 of 4 steps have an outcome.");
+  assert.equal(document.querySelector("[role=alert]"), null);
+
+  // The change itself failed, and so did reading.
+  fail(["GET", "PATCH"]);
+  await click("Passed", 1);
+  const { textContent } = await alert();
+  assert.match(textContent, /Wait a minute.* The list could not be read again, so it may be out of date\.$/);
+  assert.doesNotMatch(textContent, /saved/);
+
+  // Only the change failed. The list on the screen is right.
+  fail(["PATCH"]);
+  await click("Passed", 1);
+  await until("the new message", () => document.querySelector("[role=alert]") && !page().includes("out of date"));
+  kycApi.fault = null;
+  await click("Passed", 1);
+  await see("4 of 4 steps have an outcome.");
+});
+
+test("steps without a group or a name can be reviewed", async () => {
+  kycApi.group = null;
+  kycApi.steps[0].name = null;
+  await apply();
+  await see("Steps without a group");
+  await click("Passed", 0);
+  await until("the first outcome", () => marked("Step without a name") === "Passed");
+  await click("Passed", 1);
+  await until("the second outcome", () => marked("Director: Ada Person") === "Passed");
+  await click("Close the case");
+  await see("has been approved");
+});
+
+test("no matches from World-Check is not shown as no matches at all", async () => {
+  await apply();
+  await see("World-Check returned no sanctions, PEP, or adverse-media matches");
+  assert.match(page(), /does not show matches from other providers/);
+  assert.doesNotMatch(page(), /No sanctions/);
 });
 
 test("an outcome is shown as saved when only the answer was lost", async () => {

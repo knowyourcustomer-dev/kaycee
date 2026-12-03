@@ -7,8 +7,7 @@
  *      the connect screen; they are sealed (AES-256-GCM) into the HttpOnly
  *      session cookie (session-context.ts / session-seal.ts). When present, the
  *      sample flow runs against the TESTER'S tenant — the same cases they see in
- *      the API and the Workspace Console. Minted per request, NEVER cached in a
- *      module global (a process global would leak one tester's token to another).
+ *      the API and the Workspace Console.
  *   2. STATIC: long-lived creds from SANDBOX_CLIENT_ID / SANDBOX_CLIENT_SECRET —
  *      the deployment owner's OWN credentials in the environment (e.g. the
  *      live-env instance, or a self-hosted clone). No provisioning.
@@ -24,11 +23,15 @@
  * For BYO the secret lives only inside the ENCRYPTED cookie blob, which the
  * browser cannot read (HttpOnly) or decrypt.
  *
- * The module-level token cache below is used ONLY by the static
- * (process-single-tenant) path — never by BYO.
+ * A token is reused until shortly before it expires, because the API limits how
+ * many tokens you may request in a minute. It is kept in the memory of this
+ * process only. It is found by the client ID and the secret together, so a
+ * visitor with a wrong secret never gets the token of somebody else.
  */
 
 import "server-only";
+import { createHash } from "node:crypto";
+import { TOO_MANY_REQUESTS } from "@/lib/api-error";
 import { config, hasStaticCredentials } from "./config";
 import { currentSessionCredentials } from "./session-context";
 import { RefusedError, unreadableReply } from "./errors";
@@ -42,21 +45,59 @@ export class NotConnectedError extends Error {
   }
 }
 
-interface CachedToken {
+interface Token {
   accessToken: string;
-  /** epoch ms when we should consider the token stale and refresh it. */
+  /** Epoch ms from which the token is not used any more. */
   refreshAt: number;
 }
 
-// Module-level token cache — STATIC path ONLY. BYO never touches this.
-let cachedToken: CachedToken | null = null;
+/** A token, or the request for it that is still running. */
+interface CachedToken {
+  request: Promise<Token | null>;
+  token: Token | null;
+}
+
+const MAX_TOKENS = 500;
+
+// On globalThis, because the server can load this file more than once.
+const tokens: Map<string, CachedToken> = ((globalThis as any).__kayceeTokens ??= new Map());
+
+/** A hash, so that the secret itself is not kept. */
+function cacheKey(creds: SessionCredentials): string {
+  return createHash("sha256")
+    .update(JSON.stringify([config.tokenUrl, creds.scope, creds.clientId, creds.clientSecret]))
+    .digest("hex");
+}
+
+/**
+ * The token for these credentials, or null when they are refused. Requests at the
+ * same moment share one request to the token service. A failure is not kept.
+ */
+async function tokenFor(creds: SessionCredentials): Promise<Token | null> {
+  const key = cacheKey(creds);
+  const cached = tokens.get(key);
+  if (cached && (!cached.token || Date.now() < cached.token.refreshAt)) return cached.request;
+
+  const entry: CachedToken = { request: mintTokenRaw(creds), token: null };
+  tokens.delete(key);
+  tokens.set(key, entry);
+  // The oldest one makes room.
+  if (tokens.size > MAX_TOKENS) tokens.delete(tokens.keys().next().value as string);
+  try {
+    entry.token = await entry.request;
+  } finally {
+    if (!entry.token && tokens.get(key) === entry) tokens.delete(key);
+  }
+  return entry.token;
+}
 
 /** Low-level token exchange. Returns null on auth failure (401/403/410). */
 async function mintTokenRaw(creds: {
   clientId: string;
   clientSecret: string;
   scope: string;
-}): Promise<CachedToken | null> {
+}): Promise<Token | null> {
+  const requestedAt = Date.now();
   const body = new URLSearchParams({
     grant_type: "client_credentials",
     client_id: creds.clientId,
@@ -68,7 +109,10 @@ async function mintTokenRaw(creds: {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
     cache: "no-store",
+    // Other requests can be waiting for this one, so it must end.
+    signal: AbortSignal.timeout(30_000),
   });
+  if (res.status === 429) throw new RefusedError(429, TOO_MANY_REQUESTS);
   if (res.status === 401 || res.status === 403 || res.status === 410) {
     return null;
   }
@@ -83,8 +127,8 @@ async function mintTokenRaw(creds: {
   const data = await res.json().catch(() => null);
   if (typeof data?.access_token !== "string") throw unreadableReply();
   const expiresIn = Number(data.expires_in) || 600;
-  // Refresh 60s before actual expiry so calls never race a dead token.
-  const refreshAt = Date.now() + Math.max(30, expiresIn - 60) * 1000;
+  // Stop a minute before it expires, so that a call never uses a token that has ended.
+  const refreshAt = requestedAt + (expiresIn - Math.min(60, expiresIn / 2)) * 1000;
   return { accessToken: data.access_token, refreshAt };
 }
 
@@ -108,7 +152,9 @@ export async function connect(
     clientSecret: clientSecret.trim(),
     scope: config.scope,
   };
-  const token = await mintTokenRaw(creds);
+  // Ask the token service itself, not the cache.
+  tokens.delete(cacheKey(creds));
+  const token = await tokenFor(creds);
   if (!token) {
     throw new NotConnectedError(
       "Those credentials were rejected (401/410). Check the clientId/secret from the dev portal — sandbox credentials expire after 48h.",
@@ -122,52 +168,69 @@ export async function connect(
  * ------------------------------------------------------------------------- */
 
 /**
- * Return a valid bearer token for THIS request.
+ * The credentials for THIS request, and what to say when they are refused.
  *
- *   - BYO session present  -> mint from the sealed cookie creds, per request,
- *     no module cache. On 401/410 throw NotConnectedError — the tester
- *     re-connects with fresh credentials.
- *   - STATIC creds         -> module-cached token; on 401/410 throw a clear
- *     config error.
+ *   - BYO session present  -> the pasted credentials in the sealed cookie. When
+ *     they are refused, the tester re-connects with fresh ones.
+ *   - STATIC creds         -> the deployment's own, from the environment.
  *   - Neither              -> throw NotConnectedError. NEVER provision.
  */
-export async function getBearerToken(): Promise<string> {
-  // 1. BYO — the tester's own tenant. Stateless: mint per request.
+async function currentCredentials(): Promise<{ creds: SessionCredentials; refused: () => Error }> {
   const byo = await currentSessionCredentials();
   if (byo) {
-    const token = await mintTokenRaw(byo);
-    if (!token) {
-      throw new NotConnectedError(
-        "Your sandbox credentials are no longer valid (they may have expired after 48h). Paste fresh credentials from the dev portal.",
-      );
-    }
-    return token.accessToken;
+    return {
+      creds: byo,
+      refused: () =>
+        new NotConnectedError(
+          "Your sandbox credentials are no longer valid (they may have expired after 48h). Paste fresh credentials from the dev portal.",
+        ),
+    };
   }
-
-  // 2. Static — the deployment's own env credentials, module-cached token.
   if (!hasStaticCredentials()) {
     throw new NotConnectedError(
       "Not connected. Request sandbox access at https://knowyourcustomer.com/developers/access/ and paste your client ID and secret to start.",
     );
   }
-  if (cachedToken && Date.now() < cachedToken.refreshAt) {
-    return cachedToken.accessToken;
-  }
-  const token = await mintTokenRaw({
-    clientId: config.clientId as string,
-    clientSecret: config.clientSecret as string,
-    scope: config.scope,
-  });
-  if (!token) {
-    // STATIC mode: do NOT provision. Surface a clear error.
-    throw new RefusedError(
-      500,
-      "Token request failed: the configured credentials were rejected (401/410). " +
-        "Check SANDBOX_CLIENT_ID / SANDBOX_CLIENT_SECRET.",
-    );
-  }
-  cachedToken = token;
-  return cachedToken.accessToken;
+  return {
+    creds: {
+      clientId: config.clientId as string,
+      clientSecret: config.clientSecret as string,
+      scope: config.scope,
+    },
+    refused: () =>
+      new RefusedError(
+        500,
+        "Token request failed: the configured credentials were rejected (401/410). " +
+          "Check SANDBOX_CLIENT_ID / SANDBOX_CLIENT_SECRET.",
+      ),
+  };
+}
+
+/**
+ * fetch() from the KYC API, with the token of this request.
+ *
+ * A token can stop working before it expires. The API then answers 401 and does
+ * nothing, so the request is sent once more with a new token. No other answer or
+ * failure repeats a request: the API may already have made the change.
+ */
+export async function fetchWithToken(
+  url: string,
+  init: RequestInit & { headers: Record<string, string> },
+): Promise<Response> {
+  const { creds, refused } = await currentCredentials();
+  const send = async (): Promise<[Token, Response]> => {
+    const token = await tokenFor(creds);
+    if (!token) throw refused();
+    const headers = { ...init.headers, Authorization: `Bearer ${token.accessToken}` };
+    return [token, await fetch(url, { ...init, headers, cache: "no-store" })];
+  };
+  const [used, res] = await send();
+  if (res.status !== 401) return res;
+  await res.body?.cancel();
+  // Another request may have replaced the token already.
+  const key = cacheKey(creds);
+  if (tokens.get(key)?.token === used) tokens.delete(key);
+  return (await send())[1];
 }
 
 /** Surface non-secret session info for the UI status banner / connect gate. */

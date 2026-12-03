@@ -14,7 +14,7 @@
  */
 
 export interface ReviewStep {
-  name: string;
+  name: string | null;
   status: string;
   caseStepId: number;
   isDeactivated?: boolean;
@@ -22,7 +22,8 @@ export interface ReviewStep {
 }
 
 export interface ReviewGroup {
-  group: string;
+  /** Null for steps that do not belong to a group. */
+  group: string | null;
   steps: ReviewStep[];
 }
 
@@ -70,7 +71,8 @@ export function completeness(common: { complete?: unknown } | null): number | nu
 }
 
 /** "UltimateBeneficialOwnersScaffolds" -> "Ultimate beneficial owners". */
-export function readableName(name: string): string {
+export function readableName(name: string | null, unnamed = "No name"): string {
+  if (!name) return unnamed;
   if (name.startsWith("WarnTextFor")) return "Missing information warning";
   const words = name
     .replace(/Scaffolds$/, "")

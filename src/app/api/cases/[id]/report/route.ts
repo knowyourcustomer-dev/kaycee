@@ -38,7 +38,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     }
     return new Response(bytes, { status: 200, headers: reportHeaders(caseId, contentType, contentLength) });
   } catch (err) {
-    if (err instanceof KycApiError) {
+    if (err instanceof KycApiError && err.status !== 429) {
       const { detail } = describeReportFailure(err.status, err.body);
       return Response.json(
         { error: "KYC API error", status: err.status, detail },

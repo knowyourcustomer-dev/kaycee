@@ -19,7 +19,7 @@
 
 import "server-only";
 import { config } from "./config";
-import { getBearerToken } from "./auth";
+import { fetchWithToken } from "./auth";
 import { unreadableReply } from "./errors";
 import type { StepOutcome } from "@/lib/case-review";
 
@@ -142,15 +142,11 @@ async function request<T>(
     expect?: (reply: any) => boolean;
   } = {},
 ): Promise<T> {
-  // No transparent retry/re-provision: the credentials are ALWAYS the user's
-  // own (BYO cookie or static env). If the tenant is gone/expired (401/410) the
-  // error surfaces so the tester re-connects with fresh credentials — we never
-  // silently switch them to a different tenant.
-  const token = await getBearerToken();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    Authorization: `Bearer ${token}`,
-  };
+  // No re-provision: the credentials are ALWAYS the user's own (BYO cookie or
+  // static env). If the tenant is gone/expired (401/410) the error surfaces so
+  // the tester re-connects with fresh credentials. We never silently switch
+  // them to a different tenant.
+  const headers: Record<string, string> = { Accept: "application/json" };
   let body: BodyInit | undefined;
   if (opts.json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -163,12 +159,7 @@ async function request<T>(
     body = new URLSearchParams(opts.form).toString();
   }
 
-  const res = await fetch(`${config.baseUrl}${path}`, {
-    method,
-    headers,
-    body,
-    cache: "no-store",
-  });
+  const res = await fetchWithToken(`${config.baseUrl}${path}`, { method, headers, body });
 
   if (!res.ok) {
     const text = await res.text();
@@ -191,9 +182,10 @@ async function request<T>(
 
 const isObject = (v: any): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCase = (r: any): boolean => Number.isSafeInteger(r?.caseDetail?.details?.common?.caseCommonId);
-const isStep = (s: any): boolean => isObject(s) && typeof s.name === "string" && Number.isSafeInteger(s.caseStepId);
+const isName = (v: any): boolean => v === null || typeof v === "string";
+const isStep = (s: any): boolean => isObject(s) && isName(s.name) && Number.isSafeInteger(s.caseStepId);
 const isStepGroups = (r: any): boolean =>
-  Array.isArray(r) && r.every((g) => typeof g?.group === "string" && Array.isArray(g.steps) && g.steps.every(isStep));
+  Array.isArray(r) && r.every((g) => isObject(g) && isName(g.group) && Array.isArray(g.steps) && g.steps.every(isStep));
 // An empty list means that the document was accepted, so a missing list must not.
 const isUpload = (r: any): boolean =>
   Number.isSafeInteger(r?.caseDocumentId) && Array.isArray(r.prevalidationMessages) && r.prevalidationMessages.every(isObject);
@@ -384,18 +376,13 @@ export const kyc = {
 /**
  * Like request(), but returns the raw bytes plus the upstream content-type and
  * length. Used for binary downloads (the report) so we don't lose the
- * content-type. Same no-retry policy as request(): 401/410 surface to the user.
+ * content-type. Like request(), 401/410 surface to the user.
  */
 export async function requestRaw(
   method: string,
   path: string,
 ): Promise<{ bytes: ArrayBuffer; contentType: string; contentLength: string | null }> {
-  const token = await getBearerToken();
-  const res = await fetch(`${config.baseUrl}${path}`, {
-    method,
-    headers: { Accept: "*/*", Authorization: `Bearer ${token}` },
-    cache: "no-store",
-  });
+  const res = await fetchWithToken(`${config.baseUrl}${path}`, { method, headers: { Accept: "*/*" } });
   if (!res.ok) {
     const text = await res.text();
     throw new KycApiError(res.status, text, method, path);

@@ -31,6 +31,8 @@ import {
 
 const LABELS: Record<StepOutcome, string> = { PASSED: "Passed", FAILED: "Failed" };
 
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 interface Props {
   caseId: number;
   /** The case's common block, as last read. */
@@ -61,20 +63,24 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
   }, [caseId, onCommon]);
 
   /**
-   * Run one action, and show why it failed next to the buttons. The case may have changed
-   * since it was read, for example because of a colleague, so a failed change reads it again.
+   * Run one action, and show why it failed next to the buttons. After a change, read the case
+   * again, also when the change failed: a colleague may have changed it. Say so when that
+   * reading fails, because the outcomes on the screen can then be old.
    */
   const run = useCallback(async (what: number | "load" | "close", action: () => Promise<void>) => {
     setBusy(what);
     setError(null);
-    try {
-      await action();
-    } catch (e) {
-      if (what !== "load") await load().catch(() => {});
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
+    let problem = await action().then(() => null, messageOf);
+    if (typeof what === "number" || (what === "close" && problem)) {
+      const unread = await load().then(() => null, messageOf);
+      if (unread) {
+        problem = problem
+          ? `${problem} The list could not be read again, so it may be out of date.`
+          : `The outcome was saved, but the list could not be read again, so it may be out of date. ${unread}`;
+      }
     }
+    setError(problem);
+    setBusy(null);
   }, [load]);
 
   const start = useCallback(() => run("load", load), [run, load]);
@@ -90,7 +96,6 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
         method: "POST",
         body: JSON.stringify({ outcome }),
       });
-      await load();
     });
 
   const close = () =>
@@ -144,10 +149,10 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
         const steps = reviewableSteps([g]);
         if (steps.length === 0) return null;
         return (
-          <section key={g.group} aria-label={readableName(g.group)}>
-            <h3 className="review-group">{readableName(g.group)}</h3>
+          <section key={g.group} aria-label={readableName(g.group, "Steps without a group")}>
+            <h3 className="review-group">{readableName(g.group, "Steps without a group")}</h3>
             {steps.map((s) => {
-              const name = readableName(s.name) + (people[s.caseStepId] ? `: ${people[s.caseStepId]}` : "");
+              const name = readableName(s.name, "Step without a name") + (people[s.caseStepId] ? `: ${people[s.caseStepId]}` : "");
               return (
                 <div className="review-step" key={s.caseStepId}>
                   <span>
@@ -181,7 +186,14 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
           API decides.
         </div>
       )}
-      {error && <div className="callout warn" role="alert">{error}</div>}
+      {error && (
+        <div className="callout warn">
+          <p role="alert">{error}</p>
+          <button className="btn secondary" onClick={start} disabled={busy !== null}>
+            Read the list again
+          </button>
+        </div>
+      )}
 
       <div className="row" style={{ marginTop: 16 }}>
         <button className="btn" onClick={close} disabled={busy !== null || reason !== null}>

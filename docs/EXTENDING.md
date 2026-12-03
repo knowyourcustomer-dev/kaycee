@@ -131,8 +131,9 @@ case-list persistence where you'd expect — a `cases` table keyed by
 `src/app/api/*` is a **thin** backend-for-frontend: hold the secret, broker the
 token, proxy `/v2`. It is a pattern, not a framework. In production a bank
 routes these calls through its own API gateway. Token/credential state here is
-in-process memory (`auth.ts`); behind multiple instances, move it to a shared
-cache (e.g. Redis).
+in-process memory (`auth.ts`): each instance requests its own token and reuses it
+until shortly before it expires. With many instances, move it to a shared cache
+(e.g. Redis), because the API limits how many tokens you may request in a minute.
 
 ## 8. Replace the design system
 

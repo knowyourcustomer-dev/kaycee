@@ -78,11 +78,11 @@ let apps = 0;
  * like one from the app's own page unless `headers` says otherwise (null removes one).
  * `address: null` leaves SANDBOX_BASE_URL unset.
  */
-export async function startApp({ address = SANDBOX, staffLogin = null, publicUrl } = {}) {
+export async function startApp({ address = SANDBOX, staffLogin = null, publicUrl, scope } = {}) {
   const app = ++apps;
   staffLogins[app] = staffLogin;
   // config.ts reads the environment once, when it is imported.
-  const env = { SANDBOX_BASE_URL: address, APP_PUBLIC_URL: publicUrl, SANDBOX_TOKEN_URL: undefined, SANDBOX_CLIENT_ID: "test", SANDBOX_CLIENT_SECRET: "test" };
+  const env = { SANDBOX_BASE_URL: address, APP_PUBLIC_URL: publicUrl, SANDBOX_SCOPE: scope, SANDBOX_TOKEN_URL: undefined, SANDBOX_CLIENT_ID: "test", SANDBOX_CLIENT_SECRET: "test" };
   for (const [k, v] of Object.entries(env)) v == null ? delete process.env[k] : (process.env[k] = v);
   await import(`${pathToFileURL(join(src, "server", "config.ts")).href}?app=${app}`);
 

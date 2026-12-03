@@ -13,10 +13,20 @@ export const kycApi = {
   requests: [],
   /** The changes to steps and to the case, as [path, body]. */
   changes: [],
+  /** How often a token was requested. */
+  get tokenRequests() {
+    return this.requests.filter((r) => r.endsWith("/connect/token")).length;
+  },
+  /** Every token stops working, before it expires. */
+  revokeTokens() {
+    this.tokens.clear();
+  },
   reset(mode = "sandbox") {
+    globalThis.__kayceeTokens?.clear(); // the app's own tokens
     Object.assign(this, {
+      tokens: new Map(), tokenSeconds: 600, accepts: () => true,
       mode, requests: [], changes: [], statusId: 3, status: "Open", caseDecision: null, nextDecision: "Accepted",
-      fixedComplete: 14, omitComplete: false, refusal: null, worldChecks: [],
+      fixedComplete: 14, omitComplete: false, refusal: null, worldChecks: [], group: "Identity",
       /** (method, path) => [status, body] replaces the answer. `after` still makes the change. */
       fault: null, after: false,
       steps: [
@@ -47,13 +57,20 @@ function detail() {
 export const refuse = (description) => [400, { success: false, apiErrors: [{ code: "", description }] }];
 const person = { role: "Director", shares: 60, effectivePercentage: 60, isUnresolvedAML: "SECRET-AML", caseStepId: 2 };
 
+let issued = 0;
 function answer(method, path, body) {
   const route = `${method} ${path}`;
-  if (path === "/connect/token") return [200, { access_token: "t", expires_in: 600 }];
+  if (path === "/connect/token") {
+    const form = new URLSearchParams(body);
+    if (!kycApi.accepts(form.get("client_id"), form.get("client_secret"))) return [401, {}];
+    const access_token = `token-${++issued}`;
+    kycApi.tokens.set(access_token, Date.now() + kycApi.tokenSeconds * 1000);
+    return [200, { access_token, expires_in: kycApi.tokenSeconds }];
+  }
   if (route === "GET /v2/Version") return [200, "v2"];
   if (route === "POST /v2/Companies/search") return [200, { companySearch: { results: [{ rawname: "TEST COMPANY LIMITED", externalCode: "1" }] } }];
   if (route === "POST /v2/Companies" || route === `GET /v2/Companies/${CASE}`) return [200, detail()];
-  if (route === `GET /v2/CaseSteps/${CASE}`) return [200, [{ group: "Identity", steps: kycApi.steps }]];
+  if (route === `GET /v2/CaseSteps/${CASE}`) return [200, [{ group: kycApi.group, steps: kycApi.steps }]];
   if (route === `GET /v2/Companies/${CASE}/amlchecks`) return [200, { worldChecks: kycApi.worldChecks, lexisNexisChecks: [] }];
   if (route === `GET /v2/Companies/${CASE}/documents`) return [200, { documents: [] }];
   if (route === `GET /v2/Companies/${CASE}/org-chart`) {
@@ -88,8 +105,11 @@ function answer(method, path, body) {
 export async function kycFetch(url, init = {}) {
   const { pathname } = new URL(url);
   const method = init.method ?? "GET";
-  const body = typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : null;
+  const isToken = pathname === "/connect/token";
+  const body = isToken ? init.body : typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : null;
   kycApi.requests.push(`${method} ${url}`);
+  const token = new Headers(init.headers).get("authorization")?.replace("Bearer ", "");
+  if (!isToken && !(kycApi.tokens.get(token) > Date.now())) return Response.json({}, { status: 401 });
   if (method === "PATCH") kycApi.changes.push([pathname, body]);
   const fault = kycApi.fault?.(method, pathname);
   if (fault && kycApi.after) answer(method, pathname, body);
