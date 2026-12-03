@@ -299,8 +299,9 @@ footer {
   gap: 6px;
 }
 .btn.secondary.chosen-passed {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  /* Darker than the accent colour, so that the white text is easy to read. */
+  background: color-mix(in srgb, var(--color-accent) 85%, black);
+  border-color: color-mix(in srgb, var(--color-accent) 85%, black);
   color: #fff;
 }
 .btn.secondary.chosen-failed {
