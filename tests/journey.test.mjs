@@ -172,6 +172,40 @@ test("when the case is not closed, the screen shows why and stays on the review"
   await see("has been approved");
 });
 
+test("when a colleague changed the case, a refused close shows the steps and matches as they are now", async () => {
+  await apply();
+  await reviewAll();
+  kycApi.steps[0].status = "NOTREVIEWED";
+  kycApi.steps.push({ caseStepId: 6, name: "Shareholder", status: "NOTREVIEWED" });
+  kycApi.worldChecks = [{ name: "NEW MATCH" }];
+  await click("Close the case");
+  const alert = await until("the reason", () => document.querySelector("[role=alert]"));
+  assert.match(alert.textContent, /2 steps still need an outcome/);
+  assert.match(page(), /3 of 5 steps have an outcome/);
+  assert.match(page(), /NEW MATCH/);
+  assert.equal(marked("Company Identity"), null);
+  assert.equal(buttons("Close the case")[0].disabled, true);
+
+  // The reviewer can finish without reloading the page.
+  await click("Passed", 0);
+  await until("the first outcome", () => marked("Company Identity") === "Passed");
+  await click("Failed", 4);
+  await until("the new step", () => marked("Shareholder") === "Failed");
+  await click("Close the case");
+  await see("has been approved");
+});
+
+test("an outcome is shown as saved when only the answer was lost", async () => {
+  await apply();
+  await see("2 of 4 steps have an outcome.");
+  kycApi.after = true;
+  kycApi.fault = (method) => (method === "PATCH" ? [502, "<html>proxy</html>"] : null);
+  await click("Passed", 0);
+  await until("the reason", () => document.querySelector("[role=alert]"));
+  assert.equal(marked("Company Identity"), "Passed");
+  assert.match(page(), /3 of 4 steps have an outcome/);
+});
+
 test("without a staff login and outside the sandbox, the applicant can apply and nobody can review", async () => {
   await apply({ address: "https://api.production.test" });
   await see("Reviewing and closing cases is switched off.");

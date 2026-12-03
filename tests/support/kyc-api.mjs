@@ -16,7 +16,7 @@ export const kycApi = {
   reset(mode = "sandbox") {
     Object.assign(this, {
       mode, requests: [], changes: [], statusId: 3, status: "Open", caseDecision: null, nextDecision: "Accepted",
-      fixedComplete: 14, omitComplete: false, refusal: null,
+      fixedComplete: 14, omitComplete: false, refusal: null, worldChecks: [],
       /** (method, path) => [status, body] replaces the answer. `after` still makes the change. */
       fault: null, after: false,
       steps: [
@@ -54,7 +54,7 @@ function answer(method, path, body) {
   if (route === "POST /v2/Companies/search") return [200, { companySearch: { results: [{ rawname: "TEST COMPANY LIMITED", externalCode: "1" }] } }];
   if (route === "POST /v2/Companies" || route === `GET /v2/Companies/${CASE}`) return [200, detail()];
   if (route === `GET /v2/CaseSteps/${CASE}`) return [200, [{ group: "Identity", steps: kycApi.steps }]];
-  if (route === `GET /v2/Companies/${CASE}/amlchecks`) return [200, { worldChecks: [], lexisNexisChecks: [] }];
+  if (route === `GET /v2/Companies/${CASE}/amlchecks`) return [200, { worldChecks: kycApi.worldChecks, lexisNexisChecks: [] }];
   if (route === `GET /v2/Companies/${CASE}/documents`) return [200, { documents: [] }];
   if (route === `GET /v2/Companies/${CASE}/org-chart`) {
     return [200, { name: "TEST COMPANY LIMITED", role: null, shares: null, effectivePercentage: null, officers: [{ name: "Ada Person", ...person }], shareholders: null, others: [] }];

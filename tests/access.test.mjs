@@ -375,6 +375,12 @@ test("a reply that the app cannot read becomes a fixed sentence", async () => {
       assert.doesNotMatch(JSON.stringify(body), /SECRET|Unexpected|undefined/);
     }
   }
+  // Only a list of matches can be shown to a reviewer. Anything else could look like "no matches".
+  for (const worldChecks of [null, 0, "", "SECRET", {}, true]) {
+    kycApi.reset();
+    kycApi.fault = (method, p) => (p.endsWith("/amlchecks") ? [200, JSON.stringify({ worldChecks })] : null);
+    assert.equal((await sandbox("GET", `/api/cases/${CASE}/aml`)).status, 502, JSON.stringify(worldChecks));
+  }
   // Nothing is closed when the checks before it cannot be read.
   for (const read of ["/v2/CaseSteps/42", "/v2/Companies/42"]) {
     kycApi.reset();

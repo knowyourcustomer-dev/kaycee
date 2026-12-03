@@ -338,7 +338,7 @@ export const kyc = {
   getAmlChecks: (caseCommonId: number) =>
     request<Record<string, unknown>>("GET", `/v2/Companies/${caseCommonId}/amlchecks`, {
       // Without this, {} would look like "no matches".
-      expect: (r) => isObject(r) && "worldChecks" in r,
+      expect: (r) => Array.isArray(r?.worldChecks),
     }),
 
   /**

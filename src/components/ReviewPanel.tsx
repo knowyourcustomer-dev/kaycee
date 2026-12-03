@@ -57,27 +57,33 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
     onCommon(detail.caseDetail.details.common);
   }, [caseId, onCommon]);
 
-  /** Run one action, and show why it failed next to the buttons. */
+  const loadAml = useCallback(async () => setAml(await bff<any>(`/api/cases/${caseId}/aml`)), [caseId]);
+
+  /**
+   * Run one action, and show why it failed next to the buttons. The case may have changed
+   * since it was read, for example because of a colleague, so a failed change reads it again.
+   */
   const run = useCallback(async (what: number | "load" | "close", action: () => Promise<void>) => {
     setBusy(what);
     setError(null);
     try {
       await action();
     } catch (e) {
+      if (what !== "load") await Promise.allSettled([loadAml(), load()]);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [load, loadAml]);
 
   /** The first load also reads the AML results, so nobody reviews a case without them. */
   const start = useCallback(
     () =>
       run("load", async () => {
-        setAml(await bff<any>(`/api/cases/${caseId}/aml`));
+        await loadAml();
         await load();
       }),
-    [run, load, caseId],
+    [run, load, loadAml],
   );
 
   useEffect(() => {
