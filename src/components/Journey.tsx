@@ -360,7 +360,8 @@ function Application({ onAccountChange }: { onAccountChange: () => void }) {
   }, [caseId, session, log, checkStatus, pullEvents, followEvents]);
 
   const loadReady = useCallback(async () => {
-    if (caseId == null) return;
+    // Closed, or other credentials since: do not write to the case any more.
+    if (caseId == null || unmounted.current) return;
     log(`case ${caseId} READY: attaching questionnaire, loading structure`);
     // The questionnaire note can only attach once the case has built its steps,
     // so we collect it during the wait (phase 3) and post it here, once ready.

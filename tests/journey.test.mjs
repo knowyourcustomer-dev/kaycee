@@ -21,6 +21,8 @@ const outcome = (stepId, status) => [`/v2/CaseSteps/${CASE}/status/${stepId}`, {
 let Journey, root;
 /** The requests the screens made to this app's own routes. */
 let calls;
+/** When set, a request to this app waits for what it returns: (method, url) => promise. */
+let hold = null;
 before(async () => {
   Journey = await component("Journey.tsx");
 });
@@ -55,6 +57,11 @@ async function type(placeholder, value) {
 
 /** Open the app in a browser and apply, up to the moment the bank reviews the case. */
 async function apply(settings) {
+  await open(settings);
+  await application();
+}
+
+async function open(settings) {
   const app = await startApp(settings);
   const jar = new Map();
   calls = [];
@@ -62,6 +69,7 @@ async function apply(settings) {
     if (!String(url).startsWith("/")) return kycFetch(url, init);
     const method = init.method ?? "GET";
     calls.push(`${method} ${url}`);
+    await hold?.(method, url);
     const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
     const { status, body, cookies } = await app(method, url, init.body, { "sec-fetch-site": "same-origin", ...(cookie && { cookie }) });
     for (const c of cookies) {
@@ -74,7 +82,6 @@ async function apply(settings) {
   root = createRoot(document.getElementById("root"));
   // StrictMode, as under "npm run dev".
   await act(async () => root.render(createElement(StrictMode, null, createElement(Journey))));
-  await application();
 }
 
 /** From the search to "Application received". */
@@ -85,6 +92,7 @@ async function application() {
   await type("Person mandated to open and operate the account", "Ada Person");
   await type("Account details will be sent here", "ada@example.com");
   await click("Save and continue");
+  if (hold) return;
   await see("Upload identity documents");
   await click("demo: accepted", 0);
   await see("Verified");
@@ -220,6 +228,27 @@ test("when a colleague changed the case, a refused close shows the steps and mat
   await until("the new step", () => marked("Shareholder") === "Failed");
   await click("Close the case");
   await see("has been approved");
+});
+
+test("the answers of an applicant are not written after the credentials change", async () => {
+  await open();
+  let release;
+  const waiting = new Promise((r) => (release = r));
+  hold = (method, url) => (method === "GET" && url === `/api/cases/${CASE}` ? waiting : null);
+  try {
+    await application();
+    await until("the status check", () => calls.includes(`GET /api/cases/${CASE}`));
+    await click("Connect your sandbox");
+    await type("sbx_…", "tenant-b");
+    await type("••••••••", "b");
+    await click("Connect");
+    await see("Your sandbox · tenant-b");
+    release();
+    await act(async () => new Promise((r) => setTimeout(r, 100)));
+    assert.deepEqual(calls.filter((c) => c.endsWith("/note")), []);
+  } finally {
+    hold = null;
+  }
 });
 
 test("a new step is never shown without its AML match", async () => {
