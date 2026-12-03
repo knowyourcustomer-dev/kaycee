@@ -157,6 +157,27 @@ test("when the answer to the close is lost, the screen looks at the case and sho
   }
 });
 
+test("a reply to the close that does not say Closed is not shown as a closed case", async () => {
+  const common = { caseCommonId: CASE, statusId: 3, statusName: "Ready", complete: 100 };
+  for (const part of [{ status: "Open", caseDecision: null }, { status: "Open", caseDecision: "Accepted" }, {}]) {
+    const reply = [200, JSON.stringify({ caseDetail: { details: { common: { ...common, ...part } } } })];
+    for (const closed of [false, true]) {
+      kycApi.reset("production");
+      await apply();
+      await reviewAll();
+      kycApi.after = closed; // whether the case was closed all the same
+      kycApi.fault = (method, path) => (method === "PATCH" && path === CLOSE ? reply : null);
+      await click("Close the case");
+      if (closed) await see("Decision from the API: Accepted");
+      else {
+        await until("the reason", () => document.querySelector("[role=alert]"));
+        assert.doesNotMatch(page(), /Decision from the API|has been approved|the outcome is/);
+      }
+      await act(async () => root.unmount());
+    }
+  }
+});
+
 test("when the case is not closed, the screen shows why and stays on the review", async () => {
   await apply();
   await reviewAll();

@@ -363,7 +363,8 @@ export const kyc = {
   closeCase: (caseCommonId: number) =>
     request<CaseDetail>("PATCH", `/v2/Companies/${caseCommonId}/status`, {
       json: { status: "Closed" },
-      expect: isCase,
+      // Anything else is not a closed case. The screen then reads the case again.
+      expect: (r) => isCase(r) && r.caseDetail.details.common.status === "Closed",
     }),
 
   /** GET /v2/Companies/{id}/report — the cached PDF (ArrayBuffer). 409 while building. */
