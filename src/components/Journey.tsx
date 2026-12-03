@@ -64,7 +64,16 @@ const PHASES = ["Identify", "Confirm", "Your details", "Verifying", "Documents",
 
 type DebugLine = { t: string; text: string };
 
+/**
+ * Other credentials can mean another account, where the same case number is another
+ * case. So after connecting or disconnecting, the application starts from the beginning.
+ */
 export default function Journey() {
+  const [account, setAccount] = useState(0);
+  return <Application key={account} onAccountChange={() => setAccount((n) => n + 1)} />;
+}
+
+function Application({ onAccountChange }: { onAccountChange: () => void }) {
   const [internalView, setInternalView] = useState(true);
   const [phase, setPhase] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -159,18 +168,15 @@ export default function Journey() {
         method: "POST",
         body: JSON.stringify({ clientId, clientSecret }),
       });
-      setShowConnect(false);
-      await loadSession();
-      log(`connected to your sandbox tenant`);
+      onAccountChange();
     },
-    [loadSession, log],
+    [onAccountChange],
   );
   const disconnectSandbox = useCallback(async () => {
     setError(null);
     await bff("/api/session/credentials", { method: "DELETE" });
-    await loadSession();
-    log(`disconnected from your sandbox tenant`);
-  }, [loadSession, log]);
+    onAccountChange();
+  }, [onAccountChange]);
 
   // ---- phase 1: search -----------------------------------------------------
   const doSearch = useCallback(async () => {
@@ -243,7 +249,10 @@ export default function Journey() {
   // POLLING MODE (the documented alternative — e.g. a local clone the sandbox
   // cannot reach): poll GET /v2/Companies/{id} every 3s until statusId === 3.
   const unmounted = useRef(false);
-  useEffect(() => () => void (unmounted.current = true), []);
+  useEffect(() => {
+    unmounted.current = false; // in development, React runs this twice
+    return () => void (unmounted.current = true);
+  }, []);
   const eventCursor = useRef(0);
 
   /** One direct case-status check; returns true when the case is Ready. */

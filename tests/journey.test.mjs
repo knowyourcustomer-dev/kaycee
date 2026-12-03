@@ -11,7 +11,7 @@ const { window } = new JSDOM("<div id=root></div>", { url: "http://app.test/" })
 globalThis.window = window;
 globalThis.document = window.document;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const { createElement, act } = await import("react");
+const { createElement, act, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 
 const CLOSE = `/v2/Companies/${CASE}/status`;
@@ -72,7 +72,13 @@ async function apply(settings) {
   };
 
   root = createRoot(document.getElementById("root"));
-  await act(async () => root.render(createElement(Journey)));
+  // StrictMode, as under "npm run dev".
+  await act(async () => root.render(createElement(StrictMode, null, createElement(Journey))));
+  await application();
+}
+
+/** From the search to "Application received". */
+async function application() {
   await type("Company name or registration number", "test");
   await click("Find my company");
   await click("This is my company");
@@ -225,6 +231,33 @@ test("an outcome is shown as saved when only the answer was lost", async () => {
   await until("the reason", () => document.querySelector("[role=alert]"));
   assert.equal(marked("Company Identity"), "Passed");
   assert.match(page(), /3 of 4 steps have an outcome/);
+});
+
+test("after connecting or disconnecting, nothing of the case from the other account is left", async () => {
+  const nothingLeft = async (what) => {
+    await until(what, () => !page().includes("Application received"));
+    await see("Open a business account");
+    assert.doesNotMatch(page(), /TEST COMPANY|World-Check|steps have an outcome|Ada Person/);
+    assert.equal(buttons("Close the case").length + buttons("Passed").length, 0);
+    assert.equal(document.querySelector('input[placeholder="Company name or registration number"]').value, "");
+    calls.length = 0;
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    assert.deepEqual(calls.filter((c) => c.includes(`/${CASE}`)), []);
+  };
+  await apply();
+  await see("2 of 4 steps have an outcome.");
+  await click("Connect your sandbox");
+  await type("sbx_…", "tenant-b");
+  await type("••••••••", "b");
+  await click("Connect");
+  await see("Your sandbox · tenant-b");
+  await nothingLeft("the new start after connecting");
+
+  await application();
+  await see("2 of 4 steps have an outcome.");
+  await click("Disconnect");
+  await see("Deployment sandbox");
+  await nothingLeft("the new start after disconnecting");
 });
 
 test("without a staff login and outside the sandbox, the applicant can apply and nobody can review", async () => {
