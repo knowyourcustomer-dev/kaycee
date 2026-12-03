@@ -3,7 +3,7 @@
 
 import { before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { routes, SANDBOX, startApp } from "./support/app-routes.mjs";
+import { ownStaffLogin, routes, SANDBOX, startApp } from "./support/app-routes.mjs";
 import { readFileSync } from "node:fs";
 import { computeCallbackToken } from "../src/server/callback-token.ts";
 import { recordEvent, resetEventStore } from "../src/server/event-store.ts";
@@ -133,6 +133,20 @@ test("an applicant cookie works only with the API credentials and the address th
   }
   const elsewhere = await startApp({ address: "https://api.other.test" });
   assert.equal((await elsewhere("GET", `/api/cases/${CASE}`, undefined, { cookie: own.none })).status, 403);
+});
+
+test("src/server/staff-login.ts does not accept a visitor without a session", async () => {
+  const login = await ownStaffLogin();
+  // null is the sample as it is published. Your own login has to say no here.
+  if (login !== null) assert.ok(!(await login(new Request("http://app.test/api/session")))?.id);
+});
+
+test("when the staff login fails, no case is started", async () => {
+  const app = await startApp({ address: PRODUCTION, staffLogin: async () => { throw new Error("SECRET"); } });
+  const { status, cookies } = await app("POST", "/api/cases", ACCESS["POST /api/cases"][1]);
+  assert.equal(status, 500);
+  assert.deepEqual(cookies, []);
+  assert.deepEqual(kycApi.requests, []);
 });
 
 test("a changed or expired applicant cookie is refused", async () => {
@@ -417,6 +431,16 @@ test("a reply that the app cannot read becomes a fixed sentence", async () => {
       kycApi.fault = (method, p) => (p.endsWith("/documents/upload") ? [200, JSON.stringify({ caseDocumentId: 9, prevalidationMessages })] : null);
       assert.equal((await send(sandbox, r)).status, 502, `${r.key} ${JSON.stringify(prevalidationMessages)}`);
     }
+  }
+  // The review screen needs the name and the number of every step.
+  const step = { caseStepId: 1, name: "Company Identity", status: "PASSED" };
+  for (const groups of [
+    [{ steps: [step] }], [{ group: null, steps: [step] }], [{ group: "Identity" }], [{ group: "Identity", steps: [{}] }],
+    [{ group: "Identity", steps: [step, { ...step, name: undefined }] }], [{ group: "Identity", steps: [{ ...step, caseStepId: "1" }] }],
+  ]) {
+    kycApi.reset();
+    kycApi.fault = (method, p) => (p === `/v2/CaseSteps/${CASE}` ? [200, JSON.stringify(groups)] : null);
+    assert.equal((await sandbox("GET", `/api/cases/${CASE}/steps`)).status, 502, JSON.stringify(groups));
   }
   // Nothing is closed when the checks before it cannot be read.
   for (const read of ["/v2/CaseSteps/42", "/v2/Companies/42"]) {

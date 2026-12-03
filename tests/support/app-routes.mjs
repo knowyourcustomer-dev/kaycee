@@ -41,7 +41,8 @@ registerHooks({
   },
   load(url, context, next) {
     const [file, app] = url.split("?app=");
-    if (app && file.endsWith("/server/staff-login.ts") && staffLogins[app]) {
+    // Each test says which staff login it needs, so connecting your own does not break them.
+    if (app && file.endsWith("/server/staff-login.ts")) {
       return { format: "module", source: `export const staffLogin = globalThis.__testStaffLogins[${app}];`, shortCircuit: true };
     }
     if (!file.endsWith(".tsx")) return next(url, context);
@@ -61,6 +62,9 @@ export const routes = readdirSync(api, { recursive: true })
     ),
   )
   .sort();
+
+/** The staff login of this app itself, which the tests do not use otherwise. */
+export const ownStaffLogin = async () => (await import(pathToFileURL(join(src, "server", "staff-login.ts")).href)).staffLogin;
 
 /** Import a screen. */
 export const component = async (name) => (await import(pathToFileURL(join(src, "components", name)).href)).default;

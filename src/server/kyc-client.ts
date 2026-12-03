@@ -191,8 +191,9 @@ async function request<T>(
 
 const isObject = (v: any): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCase = (r: any): boolean => Number.isSafeInteger(r?.caseDetail?.details?.common?.caseCommonId);
+const isStep = (s: any): boolean => isObject(s) && typeof s.name === "string" && Number.isSafeInteger(s.caseStepId);
 const isStepGroups = (r: any): boolean =>
-  Array.isArray(r) && r.every((g) => Array.isArray(g?.steps) && g.steps.every(isObject));
+  Array.isArray(r) && r.every((g) => typeof g?.group === "string" && Array.isArray(g.steps) && g.steps.every(isStep));
 // An empty list means that the document was accepted, so a missing list must not.
 const isUpload = (r: any): boolean =>
   Number.isSafeInteger(r?.caseDocumentId) && Array.isArray(r.prevalidationMessages) && r.prevalidationMessages.every(isObject);

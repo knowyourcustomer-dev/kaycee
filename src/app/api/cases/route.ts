@@ -17,7 +17,9 @@ export async function POST(req: Request) {
   let created: number | null = null;
   const reply = await handle(async () => {
     requireSameSite(req);
-    sessionSecret(); // refuses a weak value before a case exists that nobody can continue
+    // Both can fail, so ask before a case exists that nobody can continue.
+    sessionSecret();
+    const { allowed } = await reviewAccess(req);
     const { rawname, iso, externalCode } = await jsonBody(req);
     // WEBHOOK MODE: lazily make sure this tenant has a subscription pointing at
     // our callback BEFORE the case is created, so its CaseReady can't slip past
@@ -27,7 +29,7 @@ export async function POST(req: Request) {
     await ensureSubscription();
     const detail = await kyc.createCompany(rawname, iso, externalCode);
     created = detail.caseDetail.details.common.caseCommonId;
-    return (await reviewAccess(req)).allowed ? detail : applicantCase(detail);
+    return allowed ? detail : applicantCase(detail);
   });
   if (created !== null) reply.headers.append("Set-Cookie", await caseCookie(created));
   return reply;
