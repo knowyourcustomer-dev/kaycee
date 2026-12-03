@@ -12,7 +12,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test"
+    "test": "node --test",
+    "test:built": "node --test tests/built-app.mjs"
   },
   "dependencies": {
     "next": "15.5.25",

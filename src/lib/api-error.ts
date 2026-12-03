@@ -25,8 +25,9 @@ export function apiErrorMessage(status: number, body: string): string {
       ? `The KYC API could not answer (HTTP ${status}). Try again in a moment.`
       : `The KYC API refused the request (HTTP ${status}).`;
   if (status >= 500) return fallback;
-  // The sandbox also answers 429 when an account has too many cases. Waiting does not help then.
-  if (status === 429 && !body.includes("SANDBOX_CASE_LIMIT")) return TOO_MANY_REQUESTS;
+  // The sandbox also answers 429 when an account has too many cases, or has used its requests for
+  // the day. Waiting a minute does not help then, so show what the API says.
+  if (status === 429 && !/SANDBOX_CASE_LIMIT|daily request quota/.test(body)) return TOO_MANY_REQUESTS;
   let data: any;
   try {
     data = JSON.parse(body);

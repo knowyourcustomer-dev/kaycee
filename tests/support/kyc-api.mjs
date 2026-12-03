@@ -114,6 +114,8 @@ export async function kycFetch(url, init = {}) {
   const fault = kycApi.fault?.(method, pathname);
   if (fault && kycApi.after) answer(method, pathname, body);
   if (fault instanceof Error) throw fault;
+  // No answer, until the app stops waiting.
+  if (fault === "silence") return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal.reason)));
   if (pathname.endsWith("/report") && !fault) return new Response("%PDF-1.4 test", { headers: { "Content-Type": "application/pdf" } });
   const [status, reply] = fault ?? answer(method, pathname, body);
   return new Response(typeof reply === "string" && (fault || !reply.startsWith("v2")) ? reply : JSON.stringify(reply), {

@@ -152,12 +152,47 @@ test("too many requests: wait a minute, and the credentials are not blamed", asy
   assert.equal((await read()).status, 200);
 });
 
-test("an account with too many cases is told that, because waiting does not help", async () => {
-  const description = "This sandbox tenant has reached its case limit (100). Delete a case. [SANDBOX_CASE_LIMIT]";
-  kycApi.fault = (m, p) => (m === "POST" && p === "/v2/Companies" ? [429, JSON.stringify({ apiErrors: [{ description }] })] : null);
-  const { status, body } = await app(...CHANGES[1]);
-  assert.equal(status, 429);
-  assert.equal(body.detail, description);
+test("the API's own text is shown when waiting a minute does not help", async () => {
+  for (const description of [
+    "This sandbox tenant has reached its case limit (100). Delete a case. [SANDBOX_CASE_LIMIT]",
+    "This sandbox tenant has exceeded its daily request quota. Retry in 40000 seconds. [SANDBOX_RATE_LIMIT]",
+  ]) {
+    for (const [method, url, body] of [READ, ["GET", `/api/cases/${CASE}/report`], ...CHANGES]) {
+      kycApi.fault = (m, p) => (p === "/connect/token" ? null : [429, JSON.stringify({ apiErrors: [{ description }] })]);
+      const reply = await app(method, url, body);
+      assert.equal(reply.status, 429);
+      assert.equal(reply.body.detail, description, url);
+    }
+  }
+});
+
+test("a client ID and a secret that look the same when joined have their own tokens", async () => {
+  for (const between of ["", " ", ",", ":", "|", "/", "&", "\n", "\0", '","']) {
+    const one = await connect(`a${between}b`, "c");
+    const other = await connect("a", `b${between}c`);
+    // Connecting drops the token it finds, so begin again without any.
+    kycApi.reset();
+    await read(one.headers);
+    await read(other.headers);
+    assert.equal(kycApi.tokenRequests, 2, JSON.stringify(between));
+  }
+});
+
+test("a token service that does not answer is given up after 30 seconds", async (t) => {
+  const waits = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    waits.push(ms);
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new Error("timeout")), 10);
+    return stop.signal;
+  });
+  kycApi.fault = (m, p) => (p === "/connect/token" ? "silence" : null);
+  const replies = await Promise.race([Promise.all([read(), read()]), new Promise((r) => setTimeout(r, 2000, "still waiting"))]);
+  assert.deepEqual(replies.map?.((r) => r.status), [500, 500], String(replies));
+  assert.deepEqual(waits, [30_000]);
+  // The next request asks again.
+  kycApi.fault = null;
+  assert.equal((await read()).status, 200);
 });
 
 test("the app keeps a limited number of tokens, and no secret", async () => {

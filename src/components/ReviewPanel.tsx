@@ -31,6 +31,7 @@ import {
 
 const LABELS: Record<StepOutcome, string> = { PASSED: "Passed", FAILED: "Failed" };
 
+const OLD_LIST = "The list could not be read again, so it may be out of date.";
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 interface Props {
@@ -75,8 +76,8 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
       const unread = await load().then(() => null, messageOf);
       if (unread) {
         problem = problem
-          ? `${problem} The list could not be read again, so it may be out of date.`
-          : `The outcome was saved, but the list could not be read again, so it may be out of date. ${unread}`;
+          ? `${problem} ${OLD_LIST}`
+          : `The outcome was saved. ${OLD_LIST} ${unread}`;
       }
     }
     setError(problem);
@@ -84,6 +85,9 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
   }, [load]);
 
   const start = useCallback(() => run("load", load), [run, load]);
+
+  const readAgain = () =>
+    run("load", () => load().catch((e) => Promise.reject(new Error(`${OLD_LIST} ${messageOf(e)}`))));
 
   useEffect(() => {
     start();
@@ -189,7 +193,7 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
       {error && (
         <div className="callout warn">
           <p role="alert">{error}</p>
-          <button className="btn secondary" onClick={start} disabled={busy !== null}>
+          <button className="btn secondary" onClick={readAgain} disabled={busy !== null}>
             Read the list again
           </button>
         </div>

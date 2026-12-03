@@ -291,8 +291,12 @@ test("when the list cannot be read again, the screen says that it may be out of 
 
   fail(["GET"]);
   await click("Passed", 0);
-  assert.match((await alert()).textContent, /^The outcome was saved, but the list could not be read again, so it may be out of date\. .*Wait a minute/);
+  assert.match((await alert()).textContent, /^The outcome was saved\. The list could not be read again, so it may be out of date\. .*Wait a minute/);
   assert.equal(marked("Company Identity"), null, "the screen still shows the old list");
+  // Reading it again fails too, so the list is still old.
+  await click("Read the list again");
+  await until("the message without the outcome", () => document.querySelector("[role=alert]") && !page().includes("The outcome was saved"));
+  assert.match((await alert()).textContent, /^The list could not be read again, so it may be out of date\. .*Wait a minute/);
   kycApi.fault = null;
   await click("Read the list again");
   await see("3 of 4 steps have an outcome.");

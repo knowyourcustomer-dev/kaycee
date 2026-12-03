@@ -44,7 +44,7 @@ The defaults point at the free public sandbox `https://api.knowyourcustomer.dev`
 
 **Who may call which route.** Every route in `src/app/api` starts with a check from `src/server/access.ts`: `requireStaff`, `requireCase` (staff, or the applicant who started that case) or `requireSameSite`. The webhook callback has its own token. A new route needs one too, and a line in `tests/access.test.mjs`. The app has no staff login: the user connects theirs in `src/server/staff-login.ts`. Until then, staff routes work only when `SANDBOX_BASE_URL` is set to exactly `https://api.knowyourcustomer.dev`. **Do not weaken this check, add a shared password, or return a fixed user from `staffLogin` to make the review work with another address.**
 
-Tests: `npm test`. Build: `npm run build`.
+Tests: `npm test`. Build: `npm run build`. Then `npm run test:built` checks the built app.
 
 ## The API model in one paragraph
 

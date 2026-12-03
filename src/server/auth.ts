@@ -226,10 +226,11 @@ export async function fetchWithToken(
   };
   const [used, res] = await send();
   if (res.status !== 401) return res;
-  await res.body?.cancel();
   // Another request may have replaced the token already.
   const key = cacheKey(creds);
   if (tokens.get(key)?.token === used) tokens.delete(key);
+  // Do not wait for this: Next.js keeps a copy of the reply to a GET, and then it never ends.
+  void res.body?.cancel().catch(() => {});
   return (await send())[1];
 }
 
