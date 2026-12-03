@@ -28,8 +28,13 @@ member case (by `member.caseCommonId`, never by display name) and filters to
 
 `src/components/ReviewPanel.tsx` asks for an outcome for each step and then closes
 the case; `src/lib/case-review.ts` holds the rules. Only staff may use it, and the
-routes behind it check that (section 5). In production this is your staff's own screen, with the evidence for each step beside it
-(`GET /v2/CaseSteps/{id}/details/{stepId}`). Do not replace it with a loop that
+routes behind it check that (section 5).
+
+**Build your staff their own screen.** To keep the demo in one place, this app shows the
+review only in the browser that made the application. Your reviewers work in their own
+browser, so they need a page that lists the submitted cases and opens one by its id.
+`ReviewPanel` takes a `caseId` and can be used there. Show the evidence for each step
+beside it (`GET /v2/CaseSteps/{id}/details/{stepId}`). Do not replace it with a loop that
 passes every step: the case would close without a review.
 
 - **False-positive AML match:** `PATCH /v2/CaseSteps/{id}/exclude/{stepId}` with

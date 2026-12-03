@@ -1,6 +1,7 @@
 // Runs the app's real route handlers and screens under `node --test`, without Next.
 // Import this first. It resolves "@/..." and extensionless imports, compiles the
 // .tsx files, and replaces the modules that only exist inside Next.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { registerHooks } from "node:module";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
@@ -10,10 +11,13 @@ import ts from "typescript";
 const src = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src");
 const api = join(src, "app", "api");
 const stub = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
+const currentRequest = (globalThis.__testRequest = new AsyncLocalStorage());
 const STUBS = {
   "server-only": stub(""),
-  // No session cookie: the app uses the credentials in the environment.
-  "next/headers": stub("export const cookies = async () => ({ get: () => undefined, set() {}, delete() {} });"),
+  "next/headers": stub(
+    "export const cookies = async () => ({ get(name) { const all = globalThis.__testRequest.getStore()?.headers.get('cookie') ?? '';" +
+      " const pair = all.split(/;\\s*/).find((c) => c.startsWith(name + '=')); return pair && { name, value: pair.slice(name.length + 1) }; } });",
+  ),
   "next/server": stub(
     "export const NextRequest = Request; export const NextResponse = { json(body, init) { const r = Response.json(body, init);" +
       " r.cookies = { set: (name, value) => r.headers.append('Set-Cookie', name + '=' + value) }; return r; } };",
@@ -102,7 +106,7 @@ export async function startApp({ address = SANDBOX, staffLogin = null, publicUrl
       body: body === undefined ? undefined : form || typeof body === "string" ? body : JSON.stringify(body),
     });
     const handlers = await import(`${pathToFileURL(join(api, ...pattern.split("/").slice(2), "route.ts")).href}?app=${app}`);
-    const response = await handlers[method](request, { params: Promise.resolve(params) });
+    const response = await currentRequest.run(request, () => handlers[method](request, { params: Promise.resolve(params) }));
     const text = await response.text();
     const json = response.headers.get("content-type")?.includes("json");
     return { status: response.status, body: json ? JSON.parse(text) : text, cookies: response.headers.getSetCookie() };

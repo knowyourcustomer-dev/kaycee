@@ -29,6 +29,6 @@ export async function POST(req: Request) {
     created = detail.caseDetail.details.common.caseCommonId;
     return (await reviewAccess(req)).allowed ? detail : applicantCase(detail);
   });
-  if (created !== null) reply.headers.append("Set-Cookie", caseCookie(created));
+  if (created !== null) reply.headers.append("Set-Cookie", await caseCookie(created));
   return reply;
 }

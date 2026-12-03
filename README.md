@@ -216,6 +216,9 @@ This needs code as well as configuration.
 
 1. **Connect your staff login** in `src/server/staff-login.ts`. Without it, nobody can
    review or close a case there. Putting a login in front of the screens is not enough.
+   Then give your staff a page that opens a submitted case: this sample shows the review
+   only in the browser that made the application
+   ([how](docs/EXTENDING.md#0c-the-bank-review)).
 2. **Add your applicants' login or sign-up,** and a limit on how many searches and
    cases one visitor can start. Both are open to everyone in this sample, and a
    production case can cost money.

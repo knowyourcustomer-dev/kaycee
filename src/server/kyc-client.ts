@@ -193,7 +193,9 @@ const isObject = (v: any): boolean => typeof v === "object" && v !== null && !Ar
 const isCase = (r: any): boolean => Number.isSafeInteger(r?.caseDetail?.details?.common?.caseCommonId);
 const isStepGroups = (r: any): boolean =>
   Array.isArray(r) && r.every((g) => Array.isArray(g?.steps) && g.steps.every(isObject));
-const isUpload = (r: any): boolean => Number.isSafeInteger(r?.caseDocumentId);
+// An empty list means that the document was accepted, so a missing list must not.
+const isUpload = (r: any): boolean =>
+  Number.isSafeInteger(r?.caseDocumentId) && Array.isArray(r.prevalidationMessages) && r.prevalidationMessages.every(isObject);
 
 /* ------------------------------------------------------------------ *
  * Document upload (multipart/form-data) — the REAL upload contract.

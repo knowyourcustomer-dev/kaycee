@@ -106,6 +106,35 @@ test("an applicant cannot reach another case, or a person from another case", as
   assert.ok(!kycApi.requests.some((r) => r.startsWith("POST") && r.includes("/Individuals/")));
 });
 
+test("an applicant cookie works only with the API credentials and the address the case was started with", async () => {
+  const connect = async (clientId) => {
+    const { cookies } = await production("POST", "/api/session/credentials", { clientId, clientSecret: "b" });
+    return cookies[0].split(";")[0];
+  };
+  const start = async (session) => {
+    const { cookies } = await production("POST", "/api/cases", ACCESS["POST /api/cases"][1], session ? { cookie: session } : {});
+    return cookies[0].split(";")[0];
+  };
+  const [a, b] = [await connect("tenant-a"), await connect("tenant-b")];
+  // Connecting again with the same credentials keeps the application open.
+  const again = await connect("tenant-a");
+  const own = { a: await start(a), b: await start(b), none: await start(null) };
+  for (const [started, session, status] of [
+    ["a", a, 200], ["a", again, 200], ["a", b, 403], ["a", null, 403],
+    ["b", b, 200], ["b", a, 403], ["b", null, 403],
+    ["none", null, 200], ["none", a, 403],
+  ]) {
+    const cookie = [own[started], session].filter(Boolean).join("; ");
+    for (const r of caseRoutes) {
+      kycApi.requests = [];
+      assert.equal((await send(production, r, { cookie })).status, status, `${r.key}, started with ${started}`);
+      if (status === 403) assert.deepEqual(kycApi.requests, []);
+    }
+  }
+  const elsewhere = await startApp({ address: "https://api.other.test" });
+  assert.equal((await elsewhere("GET", `/api/cases/${CASE}`, undefined, { cookie: own.none })).status, 403);
+});
+
 test("a changed or expired applicant cookie is refused", async () => {
   const { cookie } = await applicant(production);
   const [name, value] = cookie.split("=");
@@ -380,6 +409,14 @@ test("a reply that the app cannot read becomes a fixed sentence", async () => {
     kycApi.reset();
     kycApi.fault = (method, p) => (p.endsWith("/amlchecks") ? [200, JSON.stringify({ worldChecks })] : null);
     assert.equal((await sandbox("GET", `/api/cases/${CASE}/aml`)).status, 502, JSON.stringify(worldChecks));
+  }
+  // An empty list of messages means "accepted", so a reply without the list must not be shown as that.
+  for (const prevalidationMessages of [undefined, null, 0, "", "SECRET", {}, ["SECRET"], [null]]) {
+    for (const r of list.filter((r) => r.pattern.endsWith("/upload"))) {
+      kycApi.reset();
+      kycApi.fault = (method, p) => (p.endsWith("/documents/upload") ? [200, JSON.stringify({ caseDocumentId: 9, prevalidationMessages })] : null);
+      assert.equal((await send(sandbox, r)).status, 502, `${r.key} ${JSON.stringify(prevalidationMessages)}`);
+    }
   }
   // Nothing is closed when the checks before it cannot be read.
   for (const read of ["/v2/CaseSteps/42", "/v2/Companies/42"]) {
