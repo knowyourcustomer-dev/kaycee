@@ -48,16 +48,17 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
   const [busy, setBusy] = useState<number | "load" | "close" | null>("load");
   const [error, setError] = useState<string | null>(null);
 
+  /** Read the steps and the AML matches together, so nobody reviews a step without its match. */
   const load = useCallback(async () => {
-    const [steps, detail] = await Promise.all([
+    const [steps, matches, detail] = await Promise.all([
       bff<ReviewGroup[]>(`/api/cases/${caseId}/steps`),
+      bff<any>(`/api/cases/${caseId}/aml`),
       bff<any>(`/api/cases/${caseId}`),
     ]);
     setGroups(steps);
+    setAml(matches);
     onCommon(detail.caseDetail.details.common);
   }, [caseId, onCommon]);
-
-  const loadAml = useCallback(async () => setAml(await bff<any>(`/api/cases/${caseId}/aml`)), [caseId]);
 
   /**
    * Run one action, and show why it failed next to the buttons. The case may have changed
@@ -69,22 +70,14 @@ export default function ReviewPanel({ caseId, common, onCommon, onClosed, people
     try {
       await action();
     } catch (e) {
-      if (what !== "load") await Promise.allSettled([loadAml(), load()]);
+      if (what !== "load") await load().catch(() => {});
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
-  }, [load, loadAml]);
+  }, [load]);
 
-  /** The first load also reads the AML results, so nobody reviews a case without them. */
-  const start = useCallback(
-    () =>
-      run("load", async () => {
-        await loadAml();
-        await load();
-      }),
-    [run, load, loadAml],
-  );
+  const start = useCallback(() => run("load", load), [run, load]);
 
   useEffect(() => {
     start();

@@ -222,6 +222,22 @@ test("when a colleague changed the case, a refused close shows the steps and mat
   await see("has been approved");
 });
 
+test("a new step is never shown without its AML match", async () => {
+  await apply();
+  await see("2 of 4 steps have an outcome.");
+  kycApi.steps.push({ caseStepId: 6, name: "Match", status: "NOTREVIEWED" });
+  kycApi.worldChecks = [{ name: "NEW MATCH" }];
+  kycApi.fault = (method, path) => (path.endsWith("/amlchecks") ? [502, "<html>proxy</html>"] : null);
+  await click("Passed", 0);
+  await until("the reason", () => document.querySelector("[role=alert]"));
+  assert.match(page(), /of 4 steps have an outcome/);
+
+  kycApi.fault = null;
+  await click("Passed", 0);
+  await see("3 of 5 steps have an outcome.");
+  assert.match(page(), /NEW MATCH/);
+});
+
 test("an outcome is shown as saved when only the answer was lost", async () => {
   await apply();
   await see("2 of 4 steps have an outcome.");
