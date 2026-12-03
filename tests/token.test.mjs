@@ -43,14 +43,16 @@ test("a wrong secret never gets the token of somebody with the same client ID", 
   assert.equal((await read(right.headers)).status, 200);
   kycApi.requests = [];
 
-  assert.equal((await connect("tenant-a", "wrong")).status, 401);
   const reply = await read(wrong.headers);
   assert.equal(reply.status, 401);
   assert.equal(reply.body.error, "not_connected");
   assert.deepEqual(kycApi.requests.filter((r) => !r.endsWith("/connect/token")), [], "nothing about the case was requested");
 
-  // The refusal does not affect the visitor with the right secret.
+  // Connecting with it is refused too, and neither affects the visitor with the right secret.
+  assert.equal((await connect("tenant-a", "wrong")).status, 401);
+  kycApi.requests = [];
   assert.equal((await read(right.headers)).status, 200);
+  assert.equal(kycApi.tokenRequests, 0);
 });
 
 test("each client ID, scope and API address has its own token", async () => {
