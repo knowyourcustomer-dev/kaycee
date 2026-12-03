@@ -26,7 +26,7 @@ export default function AmlPanel({ aml }: { aml: AmlResponse | null }) {
           {clean ? "World-Check: no matches" : `World-Check: ${wc.length} potential match(es)`}
         </span>
         <span className="muted" style={{ fontSize: 12 }}>
-          Automatic screening (LSEG World-Check). No action required.
+          Automatic screening (LSEG World-Check).
         </span>
       </div>
 

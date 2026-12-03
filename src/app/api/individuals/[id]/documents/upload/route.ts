@@ -4,25 +4,35 @@
 // (see src/lib/member-resolve.ts), NOT the org-chart display name.
 //
 // Surfaces prevalidationMessages from the upload response (empty == accepted).
-import { handle } from "@/server/bff";
+//
+// For staff, and the applicant who started the company case. The form says which
+// company case that is, and the person has to be a member of it.
+import { requireCase } from "@/server/access";
+import { uploadResult } from "@/server/applicant-view";
+import { handle, positiveId, uploadForm } from "@/server/bff";
+import { RefusedError } from "@/server/errors";
+import { individualMemberCases } from "@/lib/member-resolve";
 import { kyc } from "@/server/kyc-client";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const form = await req.formData();
-  const file = form.get("file");
-  const name = String(form.get("name") || "Identity document");
-  const fileCat = String(form.get("fileCat") || "photoid");
-  const fileName = String(
-    form.get("fileName") || (file instanceof File ? file.name : "upload.bin"),
-  );
-
-  return handle(() => {
-    if (!(file instanceof Blob)) {
-      throw new Error("No file was provided in the upload.");
+  return handle(async () => {
+    const individualId = positiveId(id);
+    const { form, file, fileName } = await uploadForm(req);
+    const companyCaseId = positiveId(String(form.get("companyCaseId") ?? ""));
+    await requireCase(req, companyCaseId);
+    const people = individualMemberCases(await kyc.getMembers(companyCaseId));
+    if (!people.some((p) => p.caseCommonId === individualId)) {
+      throw new RefusedError(403, "This person is not part of this application.");
     }
-    return kyc.uploadIndividualDocument(Number(id), { name, fileCat, file, fileName });
+    const uploaded = await kyc.uploadIndividualDocument(individualId, {
+      name: String(form.get("name") || "Identity document"),
+      fileCat: String(form.get("fileCat") || "photoid"),
+      file,
+      fileName,
+    });
+    return uploadResult(uploaded);
   });
 }

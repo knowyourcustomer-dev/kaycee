@@ -23,13 +23,16 @@
  *                states, and received webhook events.
  *   5 DOCUMENTS  ID upload per >25% owner (or directors + largest), + a board
  *                resolution; deterministic prevalidation (good/forged/expired)
- *   6 SCREENING  automatic World-Check (LSEG) result, read-only
- *   7 DONE       bank-typical closing; auto-close; the customer message FOLLOWS
- *                the sandbox-derived decision; report in internal view
+ *   6 REVIEW     bank staff see the World-Check (LSEG) result, mark each step of
+ *                the case passed or failed, and close it (ReviewPanel.tsx).
+ *                A case closes only when every step has an outcome
+ *   7 DONE       the customer message FOLLOWS the caseDecision the API returns;
+ *                report in internal view
  *
  * INTERNAL VIEW (default ON, toggle to OFF): a demo affordance — NOT real auth.
- * It reveals the raw API debug stream (phase 4) and the close-report download
- * (phase 7). In real use it would be off for customers.
+ * What staff may do is decided on the server (src/server/access.ts).
+ * It reveals the raw API debug stream (phase 4), the bank review (phase 6) and the
+ * close-report download (phase 7). In real use it would be off for customers.
  *
  * The sandbox client secret stays server-side (BFF); the browser only calls
  * /api/* on this same server.
@@ -54,10 +57,10 @@ import { statusLabel } from "@/lib/status";
 type ResolvedPerson = { name: string; reason: string; memberCaseCommonId: number | null };
 import { brand } from "@/lib/brand";
 import OrgChart from "./OrgChart";
-import AmlPanel from "./AmlPanel";
+import ReviewPanel from "./ReviewPanel";
 
 const STATUS_READY = 3;
-const PHASES = ["Identify", "Confirm", "Your details", "Verifying", "Documents", "Screening", "Done"] as const;
+const PHASES = ["Identify", "Confirm", "Your details", "Verifying", "Documents", "Review", "Done"] as const;
 
 type DebugLine = { t: string; text: string };
 
@@ -97,7 +100,6 @@ export default function Journey() {
 
   // phase 5: documents
   const [orgChart, setOrgChart] = useState<any | null>(null);
-  const [aml, setAml] = useState<any | null>(null);
   const [people, setPeople] = useState<ResolvedPerson[]>([]);
   const [docState, setDocState] = useState<Record<string, { ok: boolean; msg: string }>>({});
   const [resolutionState, setResolutionState] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -350,7 +352,7 @@ export default function Journey() {
 
   const loadReady = useCallback(async () => {
     if (caseId == null) return;
-    log(`case ${caseId} READY — attaching questionnaire, loading structure & screening`);
+    log(`case ${caseId} READY: attaching questionnaire, loading structure`);
     // The questionnaire note can only attach once the case has built its steps,
     // so we collect it during the wait (phase 3) and post it here, once ready.
     const note = [
@@ -370,13 +372,11 @@ export default function Journey() {
       // Non-fatal: surface but continue the journey.
       log(`note attach failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    const [oc, a, members] = await Promise.all([
+    const [oc, members] = await Promise.all([
       bff<any>(`/api/cases/${caseId}/org-chart`),
-      bff<any>(`/api/cases/${caseId}/aml`),
       bff<any>(`/api/cases/${caseId}/members`),
     ]);
     setOrgChart(oc);
-    setAml(a);
     // Determine WHO must verify (>25% owners, else directors + largest) from the
     // org chart, then RESOLVE each to their individual member case via the
     // members linkage (not the display name). When member.caseCommonId is
@@ -419,6 +419,7 @@ export default function Journey() {
       fd.set("fileCat", args.fileCat);
       fd.set("fileName", args.fileName);
       fd.set("file", args.file, args.fileName);
+      fd.set("companyCaseId", String(caseId)); // who this person belongs to
       log(`POST ${endpoint} (multipart) name="${args.name}" fileCat=${args.fileCat} file=${args.fileName}`);
       try {
         // NOTE: no Content-Type header — the browser sets the multipart boundary.
@@ -437,7 +438,7 @@ export default function Journey() {
         setBusy(null);
       }
     },
-    [log],
+    [caseId, log],
   );
 
   const uploadPersonId = useCallback(
@@ -476,33 +477,25 @@ export default function Journey() {
     [caseId, doUpload],
   );
 
-  // ---- phase 7: auto-close --------------------------------------------------
-  const finishAndClose = useCallback(async () => {
-    if (caseId == null) return;
-    setError(null);
-    setBusy("close");
-    log(`PATCH /v2/Companies/${caseId}/status { status:"Close" } (auto-close, simulating bank review)`);
-    try {
-      const r = await bff<any>(`/api/cases/${caseId}/close`, { method: "POST" });
-      const c = r.caseDetail.details.common;
-      setCommon(c);
-      // FOLLOW the sandbox: the customer-facing outcome reflects the decision the
-      // sandbox derived from the document/check outcomes. No forcing.
-      setDecision(c.caseDecision ?? null);
-      log(`case ${caseId} closed · decision=${c.caseDecision ?? "(none)"} (from sandbox)`);
-      setPhase(6);
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy(null);
-    }
-  }, [caseId, log]);
+  // ---- phase 6: submit, then the bank reviews the case and closes it ---------
+  const submitApplication = useCallback(() => {
+    log("application submitted: the bank now reviews the steps of the case");
+    setPhase(5);
+  }, [log]);
+
+  // The outcome the customer sees is the one the API returned. No forcing.
+  const onClosed = useCallback((c: any) => {
+    setCommon(c);
+    setDecision(c.caseDecision ?? null);
+    setPhase(6);
+  }, []);
 
   const allDocsDone =
     people.length > 0 &&
     people.every((p) => docState[p.name]?.ok) &&
     resolutionState?.ok === true;
 
+  const review = session?.review;
   const companyName = picked?.rawname || "your company";
   const today = new Date().toISOString().slice(0, 10);
 
@@ -750,7 +743,7 @@ export default function Journey() {
       )}
 
       {/* PHASE 5 — DOCUMENTS */}
-      {phase >= 4 && phase < 6 && (
+      {phase === 4 && (
         <div className="card">
           <h2>Upload identity documents</h2>
           <p className="subtle">
@@ -865,13 +858,9 @@ export default function Journey() {
             )}
           </div>
 
-          {/* SCREENING (automatic, World-Check only) */}
-          <h3 style={{ marginTop: 18, fontSize: 15 }}>Screening</h3>
-          <AmlPanel aml={aml} />
-
           <div style={{ marginTop: 18 }}>
-            <button className="btn" onClick={finishAndClose} disabled={!allDocsDone || busy === "close"}>
-              {busy === "close" ? "Submitting…" : "Submit application"}
+            <button className="btn" onClick={submitApplication} disabled={!allDocsDone || !!busy}>
+              Submit application
             </button>
             {!allDocsDone && (
               <span className="muted" style={{ marginLeft: 10, fontSize: 12 }}>
@@ -882,10 +871,52 @@ export default function Journey() {
         </div>
       )}
 
-      {/* PHASE 7 — DONE (customer message FOLLOWS the sandbox decision) */}
+      {/* PHASE 6: REVIEW (bank staff; the customer only sees that it is under review) */}
+      {phase === 5 && (
+        <div className="card">
+          <h2>Application received</h2>
+          <p>
+            Thank you. We&apos;re reviewing your application to open a business account for{" "}
+            <strong>{companyName}</strong>. We&apos;ll write to <strong>{q.authorisingEmail}</strong> with the
+            outcome.
+          </p>
+        </div>
+      )}
+      {phase === 5 && internalView && caseId != null && !review?.allowed && (
+        <div className="card" style={{ borderColor: "var(--color-primary)" }}>
+          <h2>Internal · Bank review</h2>
+          <div className="callout warn">{review?.reason}</div>
+        </div>
+      )}
+      {phase === 5 && internalView && caseId != null && review?.allowed && (
+        <div className="card" style={{ borderColor: "var(--color-primary)" }}>
+          <h2>Internal · Bank review</h2>
+          {review.sandboxOnly && (
+            <div className="callout warn">
+              <strong>Sandbox only.</strong> Anyone who opens this page can review and close this case, because
+              it is test data. With any other API address, this screen works only after you connect your own
+              staff login.
+            </div>
+          )}
+          <p className="subtle">
+            A case can be closed only when every step has an outcome. Check each one and mark it passed or
+            failed.
+          </p>
+          <ReviewPanel
+            caseId={caseId}
+            common={common}
+            onCommon={setCommon}
+            onClosed={onClosed}
+            people={stepPeople(orgChart)}
+            log={log}
+          />
+        </div>
+      )}
+
+      {/* PHASE 7: DONE (customer message FOLLOWS the decision the API returned) */}
       {phase >= 6 && (
         <div className="card">
-          {isApprovedDecision(decision) ? (
+          {decision === "Accepted" ? (
             <>
               <h2>Application submitted</h2>
               <p>
@@ -905,10 +936,11 @@ export default function Journey() {
               </p>
             </>
           )}
-          {internalView && (
+          {internalView && review?.allowed && (
             <div className="callout">
-              <strong>Internal</strong> — case auto-closed. Sandbox decision:{" "}
-              <strong>{common?.caseDecision ?? decision ?? "—"}</strong>.{" "}
+              <strong>Internal</strong>: the case is closed. Decision from the API:{" "}
+              <strong>{decision ?? "none"}</strong>. The API works it out from the steps; which failed steps
+              count depends on your account&apos;s settings.{" "}
               <a href={`/api/cases/${caseId}/report`} target="_blank" rel="noreferrer">
                 Download close report (PDF)
               </a>
@@ -920,9 +952,14 @@ export default function Journey() {
   );
 }
 
-/** The sandbox reports an approved outcome as "Accepted"/"Approved". */
-function isApprovedDecision(decision: string | null): boolean {
-  return /^(accepted|approv)/i.test(decision || "");
+/** Who each step is about: the org chart carries the caseStepId of every person and company. */
+function stepPeople(node: any, found: Record<number, string> = {}): Record<number, string> {
+  if (!node) return found;
+  if (node.caseStepId && node.name) found[node.caseStepId] = node.name;
+  for (const key of ["officers", "shareholders", "others"]) {
+    for (const child of node[key] ?? []) stepPeople(child, found);
+  }
+  return found;
 }
 
 function slug(s: string): string {

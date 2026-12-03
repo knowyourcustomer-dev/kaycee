@@ -31,6 +31,7 @@
 import "server-only";
 import { config, hasStaticCredentials } from "./config";
 import { currentSessionCredentials } from "./session-context";
+import { RefusedError, unreadableReply } from "./errors";
 import { sealCredentials, type SessionCredentials } from "./session-seal";
 
 /** Thrown when there are no usable credentials for this request. */
@@ -72,10 +73,15 @@ async function mintTokenRaw(creds: {
     return null;
   }
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Token request failed (HTTP ${res.status}): ${text}`);
+    throw new RefusedError(
+      502,
+      res.status >= 500
+        ? `The KYC token service could not answer (HTTP ${res.status}). Try again in a moment.`
+        : `The KYC token service refused the request (HTTP ${res.status}). Check the client ID, the secret and the scope.`,
+    );
   }
-  const data = await res.json();
+  const data = await res.json().catch(() => null);
+  if (typeof data?.access_token !== "string") throw unreadableReply();
   const expiresIn = Number(data.expires_in) || 600;
   // Refresh 60s before actual expiry so calls never race a dead token.
   const refreshAt = Date.now() + Math.max(30, expiresIn - 60) * 1000;
@@ -154,7 +160,8 @@ export async function getBearerToken(): Promise<string> {
   });
   if (!token) {
     // STATIC mode: do NOT provision. Surface a clear error.
-    throw new Error(
+    throw new RefusedError(
+      500,
       "Token request failed: the configured credentials were rejected (401/410). " +
         "Check SANDBOX_CLIENT_ID / SANDBOX_CLIENT_SECRET.",
     );

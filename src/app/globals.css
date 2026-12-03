@@ -278,3 +278,33 @@ footer {
   color: var(--color-text-muted);
   padding: 24px;
 }
+
+/* Bank review (ReviewPanel.tsx) */
+.review-group {
+  font-size: 13px;
+  margin: 16px 0 4px;
+  color: var(--color-text-muted);
+}
+.review-step {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.review-buttons {
+  display: flex;
+  gap: 6px;
+}
+.btn.secondary.chosen-passed {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+.btn.secondary.chosen-failed {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  color: #fff;
+}

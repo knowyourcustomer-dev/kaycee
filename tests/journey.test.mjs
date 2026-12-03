@@ -1,0 +1,190 @@
+// The real screens with the real routes, from the search to the decision. Only the
+// KYC API is replaced. The browser is jsdom.
+
+import { afterEach, before, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { component, startApp } from "./support/app-routes.mjs";
+import { CASE, kycApi, kycFetch, refuse } from "./support/kyc-api.mjs";
+
+const { window } = new JSDOM("<div id=root></div>", { url: "http://app.test/" });
+globalThis.window = window;
+globalThis.document = window.document;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { createElement, act } = await import("react");
+const { createRoot } = await import("react-dom/client");
+
+const CLOSE = `/v2/Companies/${CASE}/status`;
+const closing = [CLOSE, { status: "Closed" }];
+const outcome = (stepId, status) => [`/v2/CaseSteps/${CASE}/status/${stepId}`, { status }];
+
+let Journey, root;
+/** The requests the screens made to this app's own routes. */
+let calls;
+before(async () => {
+  Journey = await component("Journey.tsx");
+});
+beforeEach(() => kycApi.reset("production"));
+afterEach(() => act(async () => root.unmount()));
+
+const page = () => document.getElementById("root").textContent.replace(/\s+/g, " ");
+const buttons = (text) => [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === text);
+
+/** Wait until `check` returns something, and return it. */
+async function until(what, check) {
+  for (let i = 0; i < 400; i++) {
+    const found = check();
+    if (found) return found;
+    await act(async () => new Promise((r) => setTimeout(r, 5)));
+  }
+  assert.fail(`${what} did not appear. The page ends with: ${page().slice(-600)}`);
+}
+const see = (text) => until(`"${text}"`, () => page().includes(text));
+
+async function click(text, index = 0) {
+  const button = await until(`an enabled "${text}" button`, () => buttons(text)[index]?.disabled === false && buttons(text)[index]);
+  await act(async () => button.click());
+}
+async function type(placeholder, value) {
+  const input = await until(placeholder, () => document.querySelector(`input[placeholder="${placeholder}"]`));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+}
+
+/** Open the app in a browser and apply, up to the moment the bank reviews the case. */
+async function apply(settings) {
+  const app = await startApp(settings);
+  const jar = new Map();
+  calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    if (!String(url).startsWith("/")) return kycFetch(url, init);
+    const method = init.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const { status, body, cookies } = await app(method, url, init.body, { "sec-fetch-site": "same-origin", ...(cookie && { cookie }) });
+    for (const c of cookies) {
+      const [, name, value] = c.match(/^([^=]+)=([^;]*)/);
+      jar.set(name, value);
+    }
+    return Response.json(body, { status });
+  };
+
+  root = createRoot(document.getElementById("root"));
+  await act(async () => root.render(createElement(Journey)));
+  await type("Company name or registration number", "test");
+  await click("Find my company");
+  await click("This is my company");
+  await type("Person mandated to open and operate the account", "Ada Person");
+  await type("Account details will be sent here", "ada@example.com");
+  await click("Save and continue");
+  await see("Upload identity documents");
+  await click("demo: accepted", 0);
+  await see("Verified");
+  await click("demo: accepted", 1);
+  await see("Resolution accepted");
+  await click("Submit application");
+  await see("Application received");
+}
+
+const marked = (name) => {
+  const group = [...document.querySelectorAll("[role=group]")].find((g) => g.getAttribute("aria-label") === `Outcome for ${name}`);
+  return group?.querySelector("[aria-pressed=true]")?.textContent ?? null;
+};
+
+test("in the sandbox, the reviewer marks each step and closes the case, and the app adds nothing", async () => {
+  kycApi.nextDecision = "Denied";
+  await apply();
+  await see("Sandbox only.");
+  await see("2 of 4 steps have an outcome.");
+  assert.equal(buttons("Close the case")[0].disabled, true, "two steps are open");
+  assert.deepEqual(kycApi.changes, [], "nothing is decided before the reviewer does it");
+
+  await click("Passed", 0);
+  await until("the first outcome", () => marked("Company Identity") === "Passed");
+  assert.equal(buttons("Close the case")[0].disabled, true, "one step is open");
+  await click("Failed", 1);
+  await until("the second outcome", () => marked("Director: Ada Person") === "Failed");
+  await click("Close the case");
+
+  // The decision is the one the API returned, not one the app worked out.
+  await see("the outcome is Denied");
+  await see("Decision from the API: Denied");
+  assert.doesNotMatch(page(), /has been approved/);
+  assert.deepEqual(kycApi.changes, [outcome(1, "PASSED"), outcome(2, "FAILED"), closing]);
+});
+
+async function reviewAll() {
+  await see("2 of 4 steps have an outcome.");
+  await click("Passed", 0);
+  await until("the first outcome", () => marked("Company Identity") === "Passed");
+  await click("Passed", 1);
+  await until("the second outcome", () => marked("Director: Ada Person") === "Passed");
+}
+const passed = [outcome(1, "PASSED"), outcome(2, "PASSED")];
+
+test("the decision is shown as the API returned it", async () => {
+  for (const [decision, text] of [
+    ["Accepted", "has been approved"],
+    ["Denied", "the outcome is Denied"],
+    [null, "the outcome is pending further review"],
+  ]) {
+    kycApi.reset("production");
+    kycApi.nextDecision = decision;
+    await apply();
+    await reviewAll();
+    await click("Close the case");
+    await see(text);
+    await see(`Decision from the API: ${decision ?? "none"}`);
+    assert.deepEqual(kycApi.changes, [...passed, closing]);
+    await act(async () => root.unmount());
+  }
+});
+
+test("when the answer to the close is lost, the screen looks at the case and shows the decision", async () => {
+  for (const lost of [[502, "<html>proxy</html>"], [200, "<html>proxy</html>"], new TypeError("fetch failed")]) {
+    kycApi.reset("production");
+    kycApi.nextDecision = "Denied";
+    await apply();
+    await reviewAll();
+    kycApi.after = true; // the case is closed, and only the answer is lost
+    kycApi.fault = (method, path) => (method === "PATCH" && path === CLOSE ? lost : null);
+    await click("Close the case");
+    await see("the outcome is Denied");
+    assert.equal(document.querySelector("[role=alert]"), null);
+    await act(async () => root.unmount());
+  }
+});
+
+test("when the case is not closed, the screen shows why and stays on the review", async () => {
+  await apply();
+  await reviewAll();
+  kycApi.refusal = refuse("Only Open and 100% Completed cases can be closed");
+  await click("Close the case");
+  const alert = await until("the reason", () => document.querySelector("[role=alert]"));
+  assert.match(alert.textContent, /Only Open and 100% Completed cases can be closed/);
+  assert.doesNotMatch(page(), /Decision from the API|has been approved|the outcome is/);
+
+  // Trying again works once the API accepts it.
+  kycApi.refusal = null;
+  await click("Close the case");
+  await see("has been approved");
+});
+
+test("without a staff login and outside the sandbox, the applicant can apply and nobody can review", async () => {
+  await apply({ address: "https://api.production.test" });
+  await see("Reviewing and closing cases is switched off.");
+  for (const text of ["Passed", "Failed", "Close the case"]) assert.equal(buttons(text).length, 0, text);
+  assert.doesNotMatch(page(), /Sandbox only|World-Check|SECRET/);
+  assert.deepEqual(calls.filter((c) => /\/(steps|aml|close|report|documents)(\/\d+)?$/.test(c)), [], "no staff route is asked");
+  assert.deepEqual(kycApi.changes, []);
+});
+
+test("with a staff login, the review does not say that it is for the sandbox only", async () => {
+  await apply({ address: "https://api.production.test", staffLogin: async () => ({ id: "reviewer" }) });
+  await reviewAll();
+  assert.doesNotMatch(page(), /Sandbox only/);
+  await click("Close the case");
+  await see("has been approved");
+});

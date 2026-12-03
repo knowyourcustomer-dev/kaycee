@@ -3,7 +3,8 @@
  * component; it reads secrets from the environment.
  *
  * Meaningful values:
- *   SANDBOX_BASE_URL   — where the API lives (defaults to the public sandbox)
+ *   SANDBOX_BASE_URL   : where the API lives (defaults to the public sandbox, but
+ *                        the review works only when you set it; see access.ts)
  *   SANDBOX_TOKEN_URL  — OPTIONAL override for the OAuth token endpoint. When
  *                        unset, the token URL is derived as
  *                        `${SANDBOX_BASE_URL}/connect/token` (unchanged
@@ -26,10 +27,10 @@
  *                        (e.g. a local clone the sandbox cannot reach), the app
  *                        falls back to polling case status. See webhooks.ts.
  *
- * Going to PRODUCTION is a config change, not a code change: point
- * SANDBOX_BASE_URL (and, if needed, SANDBOX_TOKEN_URL) at the live KYC API and
- * drop in a real client id + secret. The token-broker and typed client below do
- * not change.
+ * Going to PRODUCTION needs code as well as configuration. The token broker and
+ * the typed client do not change, but you have to connect your own staff login
+ * first (staff-login.ts). Until then the app refuses to review or close a case
+ * with any API address except the sandbox's.
  */
 
 import "server-only";
@@ -38,6 +39,16 @@ const baseUrl = (process.env.SANDBOX_BASE_URL || "https://api.knowyourcustomer.d
   /\/$/,
   "",
 );
+
+/**
+ * True only for the sandbox's exact address. This decides whether the review works
+ * without a staff login (see access.ts), so an address that is missing, misspelled
+ * or only looks similar is not the sandbox.
+ */
+export function isSandboxAddress(address: string | undefined): boolean {
+  if (!address || !URL.canParse(address)) return false;
+  return new URL(address).origin === "https://api.knowyourcustomer.dev";
+}
 
 const clientId = process.env.SANDBOX_CLIENT_ID || null;
 const clientSecret = process.env.SANDBOX_CLIENT_SECRET || null;
@@ -52,6 +63,9 @@ export type AuthMode = "static" | "disconnected";
 export const config = {
   /** Base URL of the KYC API. */
   baseUrl,
+
+  /** Whether SANDBOX_BASE_URL is set, and set to the sandbox. The default does not count. */
+  isSandbox: isSandboxAddress(process.env.SANDBOX_BASE_URL),
 
   /**
    * Token endpoint. Defaults to `${baseUrl}/connect/token` unless

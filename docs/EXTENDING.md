@@ -6,11 +6,11 @@ bank to plug its own systems in. Each has a clear home in the code.
 
 ## 0. The internal view (demo affordance, not auth)
 
-The top-right **Internal view** toggle (default ON) reveals the API debug stream
-and the close-report download. It is **not authentication** — it's a demo
+The top-right **Internal view** toggle (default ON) reveals the API debug stream,
+the bank review and the close-report download. It is **not authentication**: it's a demo
 control so a reviewer can see the raw sandbox traffic and the resulting report.
-In production this surface would sit behind the bank's staff console / real auth,
-not a client-side toggle. Lives in `src/components/Journey.tsx` (`internalView`).
+The toggle protects nothing. What a caller may do is decided on the server, in
+`src/server/access.ts`. Lives in `src/components/Journey.tsx` (`internalView`).
 
 ## 0b. Who must verify ID (the ownership rule)
 
@@ -23,6 +23,23 @@ by name. Adjust the threshold or the fallback there. The heuristic for
 member case (by `member.caseCommonId`, never by display name) and filters to
 **natural persons only** — a corporate member (memberType "Company" /
 `entityName`) never gets a photo-ID row, even when it carries a case id.
+
+## 0c. The bank review
+
+`src/components/ReviewPanel.tsx` asks for an outcome for each step and then closes
+the case; `src/lib/case-review.ts` holds the rules. Only staff may use it, and the
+routes behind it check that (section 5). In production this is your staff's own screen, with the evidence for each step beside it
+(`GET /v2/CaseSteps/{id}/details/{stepId}`). Do not replace it with a loop that
+passes every step: the case would close without a review.
+
+- **False-positive AML match:** `PATCH /v2/CaseSteps/{id}/exclude/{stepId}` with
+  `{"isExcluded": true}`, where `stepId` is the `caseStepId` of the match. An
+  excluded match has an outcome.
+- **Reopen:** `PATCH /v2/Companies/{id}/status` with `{"status": "Open"}`. It
+  clears the decision. `caseReopenType` `1` reopens only the case itself, and the
+  default `0` also reopens its members.
+
+Rules and error messages: <https://knowyourcustomer.com/developers/guide/#close-a-case>.
 
 ## 1. Where credentials come from (no auto-provisioning)
 
@@ -59,7 +76,7 @@ you need it. The pattern mirrors the case endpoints already in `kyc-client.ts`.
 ## 3. Individual (person) cases
 
 The corporate journey is the headline. Person cases are a near-clone:
-`POST /v2/Individuals`, then poll, members, steps, AML, close — the same shape
+`POST /v2/Individuals`, then poll, members, steps, AML, review, close: the same shape
 as companies. Add the methods to `kyc-client.ts` and reuse the journey
 components.
 
@@ -72,10 +89,31 @@ Operational niceties supported by the API but out of v1 scope:
 
 ## 5. Your own user authentication
 
-This app models **sandbox** auth (OAuth2 client-credentials, server-side). It
-does **not** implement auth for *your* end users. Add your identity provider in
-front of the screens; the BFF already isolates the sandbox credential from the
-browser, so your user-auth layer sits cleanly on top.
+This app signs in to the KYC API (OAuth2 client credentials, on the server). It has
+**no login for people**. A login in front of the screens is not enough: anyone who can
+reach `/api/*` can call those routes without opening a screen, and the routes use your
+API credentials. The routes have to ask who is calling.
+
+**Staff.** Replace `null` in `src/server/staff-login.ts` with a function that checks
+your staff session on the server and returns the person, or `null`. It must not accept
+an applicant's login. Every staff route then asks it. Until you do, staff routes work
+against the sandbox only, where the cases are test data.
+
+**Applicants.** Creating a case gives that browser a signed cookie for it, valid for 48
+hours. With it, the applicant can continue with that case and no other. It is not a
+login: somebody else on the same computer has the same access. When your applicants
+sign in, replace `startedHere` in `src/server/access.ts` with your own record of who
+owns the case.
+
+**Routes you add.** Start each one with `requireStaff`, `requireCase` or
+`requireSameSite`, and add it to the list in `tests/access.test.mjs`. The test fails for
+a route that is not on the list. `src/server/applicant-view.ts` lists what an applicant
+may see.
+
+If your own gateway replaces these routes (section 7), it needs the same checks.
+
+Searching and starting a case are open to everyone. Add a sign-up and a limit before you
+use real credentials.
 
 ## 6. Persistence
 
@@ -102,6 +140,9 @@ swap the components in `src/components/` to change layout.
 - **AML-only / import paths are refused** by the sandbox by design
   (`POST /v2/Companies/import` and AML-only processing types return a documented
   refusal). Don't build screens that assume they work.
+- **Closing a case is less strict than in production.** The sandbox closes a case
+  with open steps and keeps `complete` at a fixed figure. This app follows the
+  production rules in both. See <https://knowyourcustomer.com/developers/fidelity/#close-reopen>.
 - **No live registry, no fees.** Cases come from a pre-loaded catalogue.
 - **Sandbox credentials expire** (48h). A `401`/`410` surfaces as a clear
   "re-connect" message — the app never silently swaps you onto a different

@@ -23,6 +23,11 @@ export interface SessionInfo {
    * false = the browser polls case status directly (the polling alternative).
    */
   webhooks?: boolean;
+  /**
+   * Whether this visitor may review and close cases, decided on the server.
+   * sandboxOnly: allowed without a staff login, because the cases are test data.
+   */
+  review?: { allowed: boolean; sandboxOnly: boolean; reason: string | null };
 }
 
 export interface ApiError {
