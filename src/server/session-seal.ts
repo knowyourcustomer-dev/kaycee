@@ -28,7 +28,7 @@
  *
  * KEY MANAGEMENT:
  *   - SESSION_SECRET (env) is the server key, run through scrypt to a 32-byte
- *     AES key. Any non-empty string works (32+ random chars recommended).
+ *     AES key. Short values and published examples are refused (session-secret.ts).
  *   - If unset, dev falls back to a fixed dev key with a one-time warning.
  *     Production MUST set it. Rotating the key invalidates live BYO sessions
  *     (testers simply re-connect) — acceptable here.
@@ -36,6 +36,7 @@
 
 import "server-only";
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "crypto";
+import { sessionSecret } from "./session-secret.ts";
 
 export interface SessionCredentials {
   clientId: string;
@@ -57,8 +58,8 @@ let warnedDevFallback = false;
 
 /** Resolve the raw server secret, falling back (loudly) to a dev key. */
 function serverSecret(): string {
-  const s = process.env.SESSION_SECRET;
-  if (s && s.length > 0) return s;
+  const s = sessionSecret();
+  if (s) return s;
   if (!warnedDevFallback) {
     warnedDevFallback = true;
     // eslint-disable-next-line no-console

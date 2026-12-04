@@ -50,3 +50,7 @@ jobs:
       # on Windows shells (a quoted glob argument is only expanded by Node 21+).
       - name: Unit tests
         run: npm test
+
+      # Next.js replaces fetch() in the built app, and the unit tests do not have that.
+      - name: Check the built app
+        run: npm run test:built

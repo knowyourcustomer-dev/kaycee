@@ -12,7 +12,10 @@
 // serve the next request. The secret lives only inside the encrypted cookie
 // blob, which the browser cannot read (HttpOnly) or decrypt.
 import { NextResponse } from "next/server";
-import { connect, NotConnectedError } from "@/server/auth";
+import { requireSameSite } from "@/server/access";
+import { connect } from "@/server/auth";
+import { errorReply, jsonBody } from "@/server/bff";
+import { RefusedError } from "@/server/errors";
 import { SESSION_COOKIE } from "@/server/session-context";
 
 export const dynamic = "force-dynamic";
@@ -22,25 +25,15 @@ export const dynamic = "force-dynamic";
 const SESSION_MAX_AGE = 48 * 60 * 60; // seconds
 
 export async function POST(req: Request) {
-  let clientId = "";
-  let clientSecret = "";
   try {
-    const body = await req.json();
-    clientId = String(body.clientId || "");
-    clientSecret = String(body.clientSecret || "");
-  } catch {
-    return NextResponse.json(
-      { error: "bad_request", detail: "Expected JSON body." },
-      { status: 400 },
-    );
-  }
-  if (!clientId || !clientSecret) {
-    return NextResponse.json(
-      { error: "bad_request", detail: "Both clientId and clientSecret are required." },
-      { status: 400 },
-    );
-  }
-  try {
+    // Without this, another website could connect a visitor to its own tenant.
+    requireSameSite(req);
+    const body = await jsonBody(req);
+    const clientId = String(body.clientId || "");
+    const clientSecret = String(body.clientSecret || "");
+    if (!clientId || !clientSecret) {
+      throw new RefusedError(400, "Both clientId and clientSecret are required.");
+    }
     const { sessionSeal } = await connect(clientId, clientSecret);
     // Return only the non-secret clientId for the connected-tenant banner.
     const res = NextResponse.json({ connected: true, clientId: clientId.trim() });
@@ -55,15 +48,16 @@ export async function POST(req: Request) {
     });
     return res;
   } catch (err) {
-    if (err instanceof NotConnectedError) {
-      return NextResponse.json({ error: "not_connected", detail: err.message }, { status: 401 });
-    }
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: "connect_failed", detail: message }, { status: 502 });
+    return errorReply(err);
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
+  try {
+    requireSameSite(req);
+  } catch (err) {
+    return errorReply(err);
+  }
   const res = NextResponse.json({ connected: false });
   // Expire the cookie. Next /api/session then reports static or disconnected.
   res.cookies.set(SESSION_COOKIE, "", {

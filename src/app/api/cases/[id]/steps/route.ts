@@ -1,10 +1,14 @@
-// BFF: GET /api/cases/{id}/steps -> verification steps, grouped.
-import { handle } from "@/server/bff";
+// BFF: GET /api/cases/{id}/steps -> verification steps, grouped. Staff only.
+import { requireStaff } from "@/server/access";
+import { handle, positiveId } from "@/server/bff";
 import { kyc } from "@/server/kyc-client";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return handle(() => kyc.getCaseSteps(Number(id)));
+  return handle(async () => {
+    await requireStaff(req);
+    return kyc.getCaseSteps(positiveId(id));
+  });
 }

@@ -12,7 +12,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test"
+    "test": "node --test",
+    "test:built": "node --test tests/built-app.mjs"
   },
   "dependencies": {
     "next": "15.5.29",
@@ -23,6 +24,7 @@
     "@types/node": "20.14.0",
     "@types/react": "19.1.0",
     "@types/react-dom": "19.1.0",
+    "jsdom": "26.1.0",
     "typescript": "5.5.4"
   },
   "overrides": {

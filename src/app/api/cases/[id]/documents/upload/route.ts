@@ -4,25 +4,27 @@
 // bytes upstream as multipart (the real API rejects JSON with HTTP 415).
 //
 // Surfaces prevalidationMessages from the upload response (empty == accepted).
-import { handle } from "@/server/bff";
+//
+// For staff, and the applicant who started the case.
+import { requireCase } from "@/server/access";
+import { uploadResult } from "@/server/applicant-view";
+import { handle, positiveId, uploadForm } from "@/server/bff";
 import { kyc } from "@/server/kyc-client";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const form = await req.formData();
-  const file = form.get("file");
-  const name = String(form.get("name") || "Document");
-  const fileCat = String(form.get("fileCat") || "Corporate");
-  const fileName = String(
-    form.get("fileName") || (file instanceof File ? file.name : "upload.bin"),
-  );
-
-  return handle(() => {
-    if (!(file instanceof Blob)) {
-      throw new Error("No file was provided in the upload.");
-    }
-    return kyc.uploadCompanyDocument(Number(id), { name, fileCat, file, fileName });
+  return handle(async () => {
+    const caseId = positiveId(id);
+    await requireCase(req, caseId);
+    const { form, file, fileName } = await uploadForm(req);
+    const uploaded = await kyc.uploadCompanyDocument(caseId, {
+      name: String(form.get("name") || "Document"),
+      fileCat: String(form.get("fileCat") || "Corporate"),
+      file,
+      fileName,
+    });
+    return uploadResult(uploaded);
   });
 }

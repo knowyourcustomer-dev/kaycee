@@ -29,7 +29,7 @@
 
 import "server-only";
 import { config, webhookModeEnabled } from "./config";
-import { getBearerToken, getSessionInfo } from "./auth";
+import { fetchWithToken, getSessionInfo } from "./auth";
 import { computeCallbackToken } from "./callback-token";
 
 /**
@@ -80,18 +80,11 @@ export async function ensureSubscription(): Promise<boolean> {
     const now = Date.now();
     if (ensuredAt !== undefined && now - ensuredAt < ENSURE_TTL_MS) return true;
 
-    const token = await getBearerToken();
-    const headers = {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    };
+    const headers = { "Content-Type": "application/json" };
 
     // Dedupe by URL: the sandbox happily stores duplicates, so we only create
     // when our exact callback URL is not already subscribed on this tenant.
-    const listRes = await fetch(`${config.baseUrl}/sandbox/webhooks/subscriptions`, {
-      headers,
-      cache: "no-store",
-    });
+    const listRes = await fetchWithToken(`${config.baseUrl}/sandbox/webhooks/subscriptions`, { headers });
     if (!listRes.ok) {
       throw new Error(`list subscriptions -> HTTP ${listRes.status}`);
     }
@@ -99,10 +92,9 @@ export async function ensureSubscription(): Promise<boolean> {
     const existing = Array.isArray(subs) && subs.some((s) => s?.url === url);
 
     if (!existing) {
-      const createRes = await fetch(`${config.baseUrl}/sandbox/webhooks/subscriptions`, {
+      const createRes = await fetchWithToken(`${config.baseUrl}/sandbox/webhooks/subscriptions`, {
         method: "POST",
         headers,
-        cache: "no-store",
         // Create body is snake_case (sandbox management contract).
         body: JSON.stringify({ url, event_types: KAYCEE_EVENT_TYPES, active: true }),
       });

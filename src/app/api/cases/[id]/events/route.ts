@@ -7,14 +7,21 @@
 // incrementally; `ready` flips true once a CaseReady event has arrived. In
 // polling mode (no APP_PUBLIC_URL) this endpoint simply never has events and
 // the client uses the direct status-poll path instead.
-import { NextRequest, NextResponse } from "next/server";
+//
+// The events include AML matches, so an applicant only gets `cursor` and `ready`.
+import { requireCase } from "@/server/access";
+import { handle, positiveId } from "@/server/bff";
 import { eventsForCase, caseIsReady } from "@/server/event-store";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const since = Math.max(0, Number(req.nextUrl.searchParams.get("since")) || 0);
-  const { events, cursor } = eventsForCase(id, since);
-  return NextResponse.json({ events, cursor, ready: caseIsReady(id) });
+  return handle(async () => {
+    const caseId = positiveId(id);
+    const caller = await requireCase(req, caseId);
+    const since = Math.max(0, Math.trunc(Number(new URL(req.url).searchParams.get("since"))) || 0);
+    const { events, cursor } = eventsForCase(caseId, since);
+    return { events: caller === "staff" ? events : [], cursor, ready: caseIsReady(caseId) };
+  });
 }

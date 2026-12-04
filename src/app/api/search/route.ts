@@ -1,10 +1,14 @@
 // BFF: POST /api/search { query, iso } -> company search results.
-import { handle } from "@/server/bff";
+import { requireSameSite } from "@/server/access";
+import { handle, jsonBody } from "@/server/bff";
 import { kyc } from "@/server/kyc-client";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  const { query, iso } = await req.json();
-  return handle(() => kyc.searchCompanies(query, iso));
+  return handle(async () => {
+    requireSameSite(req);
+    const { query, iso } = await jsonBody(req);
+    return kyc.searchCompanies(query, iso);
+  });
 }

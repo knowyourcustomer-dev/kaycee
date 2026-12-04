@@ -23,10 +23,12 @@ It covers auth, the case model, the "readiness = structure populated, not the st
 
 ## Quick facts
 
-- **Run:** `npm install && npm run dev` (http://localhost:3000). It defaults to the free sandbox `https://api.knowyourcustomer.dev` and opens on the "Connect your sandbox" screen; paste the issued `client_id` / `client_secret` (see above) to unlock the journey. There is no auto-provisioned tenant.
+- **Run:** `cp .env.example .env && npm install && npm run dev` (http://localhost:3000). It defaults to the free sandbox `https://api.knowyourcustomer.dev` and opens on the "Connect your sandbox" screen; paste the issued `client_id` / `client_secret` (see above) to unlock the journey. There is no auto-provisioned tenant.
 - **API surface:** all of it is in `src/server/kyc-client.ts`. Keep new calls there.
 - **Secrets:** the browser talks to the BFF (`src/server/bff.ts`); the server holds the token. Never log, echo, or commit `client_secret` or bearer tokens. `.env.example` shows the `SANDBOX_*` keys.
 - **Verify changes:** `npm test`, then `npm run build`. Exercise the flow in the browser against the sandbox (with connected credentials) before proposing it is done.
+- **Access checks:** every route checks its caller on the server. Read "Who may call which route" in AGENTS.md before you add or change one.
+- **Closing a case:** follow "Closing a case" in AGENTS.md. Every step outcome is a person's choice.
 - **Scope:** this is a fork-me sample app. Favor readable, legible code over abstraction; keep the journey (`src/components/Journey.tsx`) easy to follow.
 
 ## Access (human-gated by design)

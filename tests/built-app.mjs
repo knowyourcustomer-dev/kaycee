@@ -1,0 +1,117 @@
+// The built app, with the real Next.js server, when a token stops working. Run
+// "npm run build" first, then "npm run test:built".
+//
+// "npm test" does not run this. It is here because Next.js replaces fetch() in the
+// server, and the app behaves differently with that one. Only the KYC API is replaced:
+// the app keeps the sandbox's address, and its requests go to a stand-in on this computer.
+
+import { after, before, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { CASE, PERSON_CASE, kycApi, kycFetch } from "./support/kyc-api.mjs";
+
+const SANDBOX = "https://api.knowyourcustomer.dev";
+const server = fileURLToPath(new URL("../.next/standalone/server.js", import.meta.url));
+
+const listen = async (http) => {
+  http.listen(0, "127.0.0.1");
+  await once(http, "listening");
+  return http.address().port;
+};
+
+let api, app, address;
+let output = "";
+before(async () => {
+  assert.ok(existsSync(server), 'run "npm run build" first');
+  api = createServer(async (req, res) => {
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = parts.length ? Buffer.concat(parts).toString() : undefined;
+    const reply = await kycFetch(SANDBOX + req.url, { method: req.method, headers: req.headers, body });
+    res.writeHead(reply.status, { "Content-Type": reply.headers.get("content-type") ?? "application/json" });
+    res.end(Buffer.from(await reply.arrayBuffer()));
+  });
+  const local = `http://127.0.0.1:${await listen(api)}`;
+  const probe = createServer();
+  const port = await listen(probe);
+  await new Promise((r) => probe.close(r));
+  address = `http://127.0.0.1:${port}`;
+
+  // Before Next.js starts: send the requests for the sandbox to the stand-in, and refuse all others.
+  const toLocal = `const real = fetch; globalThis.fetch = (url, init) => {
+    if (!String(url).startsWith("${SANDBOX}/")) throw new Error("not the stand-in: " + url);
+    return real(String(url).replace("${SANDBOX}", "${local}"), init); };`;
+  app = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(toLocal)}`, server], {
+    env: {
+      PATH: process.env.PATH, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", HOSTNAME: "127.0.0.1", PORT: String(port),
+      SANDBOX_BASE_URL: SANDBOX, SANDBOX_CLIENT_ID: "test", SANDBOX_CLIENT_SECRET: "test",
+    },
+  });
+  for (const stream of [app.stdout, app.stderr]) stream.on("data", (text) => (output += text));
+  for (let i = 0; !output.includes("Ready"); i++) {
+    assert.ok(i < 300 && app.exitCode === null, `the app did not start: ${output}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+});
+after(() => {
+  app?.kill();
+  api?.closeAllConnections();
+  api?.close();
+});
+beforeEach(() => kycApi.reset());
+
+async function call(method, path, body) {
+  const json = body && !(body instanceof FormData);
+  const reply = await fetch(address + path, {
+    method,
+    headers: { origin: address, ...(json && { "Content-Type": "application/json" }) },
+    body: json ? JSON.stringify(body) : body,
+    signal: AbortSignal.timeout(5000),
+  }).catch((e) => assert.fail(`${method} ${path} did not answer: ${e.name}`));
+  return { status: reply.status, text: await reply.text() };
+}
+
+const file = (extra = {}) => {
+  const form = new FormData();
+  form.set("file", new Blob(["%PDF-"]), "id.pdf");
+  for (const [k, v] of Object.entries(extra)) form.set(k, v);
+  return form;
+};
+
+for (const [method, path, body] of [
+  ["GET", `/api/cases/${CASE}`],
+  ["GET", `/api/cases/${CASE}/steps`],
+  ["GET", `/api/cases/${CASE}/aml`],
+  ["GET", `/api/cases/${CASE}/report`],
+  ["GET", `/api/cases/${CASE}/documents`],
+  ["GET", `/api/cases/${CASE}/members`],
+  ["GET", `/api/cases/${CASE}/org-chart`],
+  ["GET", "/api/session"],
+  ["POST", `/api/cases/${CASE}/steps/1`, { outcome: "PASSED" }],
+  ["POST", `/api/cases/${CASE}/note`, { note: "Source of funds: sales" }],
+  ["POST", `/api/cases/${CASE}/documents/upload`, file()],
+  ["POST", `/api/individuals/${PERSON_CASE}/documents/upload`, file({ companyCaseId: String(CASE) })],
+]) {
+  test(`with a token that stopped working: ${method} ${path}`, async () => {
+    // Give the app a token that works, and then stop it.
+    assert.equal((await call("GET", `/api/cases/${CASE}`)).status, 200);
+    kycApi.revokeTokens();
+    kycApi.requests = [];
+    const reply = await call(method, path, body);
+    assert.equal(reply.status, 200, reply.text);
+    assert.equal(kycApi.tokenRequests, 1, "one new token");
+    // The first request was refused, and the same one was sent again.
+    const [first, token, second] = kycApi.requests;
+    assert.match(token, /\/connect\/token$/);
+    assert.equal(second, first);
+    assert.equal(new Set(kycApi.requests).size, kycApi.requests.length - 1, "nothing else was repeated");
+
+    // The new token is kept.
+    assert.equal((await call("GET", `/api/cases/${CASE}`)).status, 200);
+    assert.equal(kycApi.tokenRequests, 1);
+  });
+}

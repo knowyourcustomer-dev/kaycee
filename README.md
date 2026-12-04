@@ -4,7 +4,8 @@ Kaycee is a runnable sample application that shows how to build a customer facin
 **SME business onboarding** flow on top of the [Know Your Customer](https://knowyourcustomer.com/developers)
 **KYB and UBO API**. It walks a new business customer through opening an account:
 find the company, answer an onboarding questionnaire, verify the people who own
-and control it, screen them for AML, and submit. It runs against a **free
+and control it, screen them for AML, submit, and then, as the bank, review and
+close the case. It runs against a **free
 sandbox**, so you can try the whole journey with no cost and no commitment.
 
 It is built to be forked. The entire API surface lives in one typed client file,
@@ -31,9 +32,13 @@ directly through Node's native type stripping.
 2. Run the app:
 
    ```bash
+   cp .env.example .env
    npm install
    npm run dev
    ```
+
+   The copied `.env` sets the sandbox address. Without it you can still apply, but
+   the bank review refuses to work.
 
 3. Open <http://localhost:3000> and paste your credentials into the **connect
    screen**. The whole journey then runs against **your own sandbox tenant**:
@@ -74,13 +79,59 @@ You create a company by searching for it and then creating it by its exact name.
    largest controller if none reach 25 percent). Only natural persons get an ID
    row; a corporate shareholder never does (its corporate documents live on the
    company case). Plus a board resolution.
-6. **Screening**: the automatic AML screening result, read-only.
-7. **Done**: the case auto-closes and the close report is available in the
-   developer view.
+6. **Review**: in the developer view, bank staff see the automatic AML screening
+   result, mark each step of the case passed or failed, and close the case. The
+   customer sees that the application is under review. Without a staff login this
+   works against the sandbox only: see [Who may do what](#who-may-do-what).
+7. **Done**: the customer sees the outcome the API returned, and the close report
+   is available in the developer view.
 
 A **developer view** toggle (top right, default on) reveals the API debug stream
-(including live webhook events) and the close report. It is a demo affordance,
+(including live webhook events), the bank review and the close report. It is a demo affordance,
 not authentication. Turn it off to see the customer-facing journey on its own.
+
+## Who may do what
+
+The routes in `src/app/api` can read a customer's case, approve its steps and close
+it. Anyone who can open the app can call them directly, so **a login page in front of
+the screens does not protect them**. Each route checks the caller on the server
+(`src/server/access.ts`):
+
+| Caller | May do |
+|---|---|
+| Staff | Everything: steps, AML results, documents, report, review and close |
+| The applicant who started the case in this browser | See its progress, structure and members, add the questionnaire, upload documents. No risk rating, AML results or decision |
+| Everyone else | Search for a company and start an application |
+
+Requests from other websites are refused.
+
+**The app has no staff login.** You connect your own in one function,
+`src/server/staff-login.ts`. Until you do, staff routes refuse every request, except
+when `SANDBOX_BASE_URL` is exactly `https://api.knowyourcustomer.dev`. There, the cases
+are test data, so anyone who opens the app can review and close them. Do not put real
+customer data in the sandbox.
+
+## Closing a case
+
+Production closes a case only when all of this is true
+([guide](https://knowyourcustomer.com/developers/guide/#close-a-case)):
+
+1. The case is Ready.
+2. Every open step has an outcome. Here a person chooses each one, and there is
+   no "pass all" button: the outcomes are the review.
+3. `complete` is 100. Production updates it with every outcome.
+
+Then the app sends `{"status":"Closed"}`. No other word closes a case in
+production, and you never send a decision. The API works it out from the steps and
+returns it as `caseDecision`. Which failed steps count depends on your account's
+settings, so show what came back instead of working it out yourself.
+
+The sandbox is less strict ([differences](https://knowyourcustomer.com/developers/fidelity/#close-reopen)). It keeps `complete` at a fixed figure, so the app shows
+the figure, refuses to close while a step is open, and leaves the rest to the API.
+If the API refuses, the reason is shown next to the button. The sandbox also counts
+every failed step, including a warning about missing information. Cropwell Bishop
+Creamery Limited has such a warning, so it closes there as `Denied` even when you
+pass every other step.
 
 ## Webhooks or polling (both included, deliberately)
 
@@ -115,6 +166,8 @@ src/
   lib/member-resolve.ts individuals-only member-to-case resolution (ID documents
                         route to the person's own case; corporate members never
                         get ID rows)
+  lib/case-review.ts    what must be true before a case can be closed
+  lib/api-error.ts      turns an API refusal into a sentence for the screen
   lib/bff-fetch.ts      browser to our own /api/* (never the API directly)
   server/
     config.ts           configuration (base URL, optional credentials, APP_PUBLIC_URL)
@@ -124,6 +177,10 @@ src/
     webhooks.ts         webhook subscription lifecycle (idempotent ensure, URL dedupe)
     event-store.ts      in-memory received-events buffer (single replica; see comments)
     callback-token.ts   shared-secret token for the callback URL
+    access.ts           who may call which route
+    staff-login.ts      connect your own staff login here
+    applicant-view.ts   the parts of a case an applicant may see
+    errors.ts           the messages that may reach the screen
     bff.ts              thin error-translation helper
   app/
     api/...             the backend-for-frontend route handlers
@@ -132,6 +189,7 @@ src/
     Journey.tsx         the whole onboarding journey in one file
     OrgChart.tsx        recursive ownership-tree renderer
     AmlPanel.tsx        AML screening view, read-only
+    ReviewPanel.tsx     the bank review: an outcome for each step, then close
 ```
 
 See [`docs/EXTENDING.md`](docs/EXTENDING.md) for the marked extension points
@@ -145,16 +203,31 @@ Copy `.env.example` to `.env`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SANDBOX_BASE_URL` | `https://api.knowyourcustomer.dev` | The API base URL (the free public sandbox). |
+| `SANDBOX_BASE_URL` | `https://api.knowyourcustomer.dev` | The API base URL (the free public sandbox). Set it, even to the default: the review works without a staff login only when it is set to exactly this address. |
 | `SANDBOX_CLIENT_ID` / `SANDBOX_CLIENT_SECRET` | blank | Optional. Your own credentials from the [access request](https://knowyourcustomer.com/developers/access/). Set both for an always-connected deployment; leave blank and each visitor connects their own on the connect screen. |
 | `SANDBOX_SCOPE` | `PublicApi` | OAuth scope. |
-| `SESSION_SECRET` | insecure dev fallback | Server key sealing pasted credentials into the HttpOnly cookie, and deriving the webhook callback token. Set a long random string in any real deployment. |
+| `SESSION_SECRET` | insecure dev fallback | Server key sealing pasted credentials into the HttpOnly cookie, deriving the webhook callback token, and signing the cookie that lets an applicant continue with their case. Set a long random string in any real deployment: `.env.example` has a command that makes one. Values shorter than 32 characters are refused. |
 | `APP_PUBLIC_URL` | blank | This app's own public origin. Set it and case events arrive via webhooks; leave it blank and the journey polls. |
 | `SANDBOX_TOKEN_URL` | derived | Optional token-endpoint override when auth lives on a separate host. |
 
-**Graduate to production:** point `SANDBOX_BASE_URL` at the live Know Your
-Customer Public API and drop in real credentials. The shapes match the live v2
-contract, so the typed client and every screen are unchanged.
+## Going to production
+
+This needs code as well as configuration.
+
+1. **Connect your staff login** in `src/server/staff-login.ts`. Without it, nobody can
+   review or close a case there. Putting a login in front of the screens is not enough.
+   Then give your staff a page that opens a submitted case: this sample shows the review
+   only in the browser that made the application
+   ([how](docs/EXTENDING.md#0c-the-bank-review)).
+2. **Add your applicants' login or sign-up,** and a limit on how many searches and
+   cases one visitor can start. Both are open to everyone in this sample, and a
+   production case can cost money.
+3. Set `SESSION_SECRET` to a long random string (`.env.example` has a command that
+   makes one). Anyone who can guess it can open another applicant's case.
+4. Point `SANDBOX_BASE_URL` at the live Know Your Customer Public API and set your real
+   credentials. The typed client does not change.
+5. Test the journey again: your account's settings can add rules, for example
+   properties that must be filled in before a case can be closed.
 
 ## Links
 

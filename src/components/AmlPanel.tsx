@@ -26,14 +26,14 @@ export default function AmlPanel({ aml }: { aml: AmlResponse | null }) {
           {clean ? "World-Check: no matches" : `World-Check: ${wc.length} potential match(es)`}
         </span>
         <span className="muted" style={{ fontSize: 12 }}>
-          Automatic screening (LSEG World-Check). No action required.
+          Automatic screening (LSEG World-Check).
         </span>
       </div>
 
       {clean ? (
         <p className="muted" style={{ fontSize: 13 }}>
-          No sanctions, PEP, or adverse-media matches were returned for the company or its
-          associated parties.
+          World-Check returned no sanctions, PEP, or adverse-media matches for the company or its
+          associated parties. This screen does not show matches from other providers.
         </p>
       ) : (
         <table>

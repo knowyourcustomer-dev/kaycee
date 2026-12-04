@@ -10,11 +10,12 @@
  * fixed context string under SESSION_SECRET — deterministic across replicas and
  * restarts (same property session-seal.ts relies on), and never stored.
  *
- * Server-side module. Deliberately dependency-free (node:crypto only) so the
+ * Server-side module. Deliberately free of Next imports, so the
  * unit tests can import it directly.
  */
 
 import { createHmac, timingSafeEqual } from "crypto";
+import { sessionSecret } from "./session-secret.ts";
 
 /** Context string for the HMAC — versioned so a future scheme can rotate. */
 const TOKEN_CONTEXT = "kaycee-webhook-callback-v1";
@@ -27,7 +28,7 @@ const DEV_FALLBACK_SECRET = "dev-only-insecure-session-secret-change-me";
 
 /** Compute the callback token (hex HMAC-SHA256). `secret` overrides for tests. */
 export function computeCallbackToken(secret?: string): string {
-  const s = secret || process.env.SESSION_SECRET || DEV_FALLBACK_SECRET;
+  const s = secret || sessionSecret() || DEV_FALLBACK_SECRET;
   return createHmac("sha256", s).update(TOKEN_CONTEXT).digest("hex");
 }
 

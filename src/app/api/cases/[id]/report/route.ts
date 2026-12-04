@@ -12,17 +12,22 @@
 // and wrapping it in JSON is what a tester saw on 2026-08-18. A 200 whose body
 // is not a PDF (a proxy answering in place of the API) is treated the same way
 // rather than served as a "PDF" that no viewer can open.
+//
+// Staff only: the report holds the decision, the AML results and the reviewer's notes.
+import { requireStaff } from "@/server/access";
+import { errorReply, positiveId } from "@/server/bff";
 import { kyc, KycApiError } from "@/server/kyc-client";
-import { NotConnectedError } from "@/server/auth";
 import { looksLikePdf, reportHeaders } from "@/lib/report-download";
 import { RETRY_MESSAGE, describeReportFailure } from "@/lib/report-failure.mjs";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   try {
-    const { bytes, contentType, contentLength } = await kyc.getReportRaw(Number(id));
+    await requireStaff(req);
+    const caseId = positiveId(id);
+    const { bytes, contentType, contentLength } = await kyc.getReportRaw(caseId);
     if (!looksLikePdf(bytes)) {
       // Something answered 200 with a non-PDF body (typically an HTML page from
       // a proxy or gateway). Never hand that to the browser as a report.
@@ -31,19 +36,15 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         { status: 502 },
       );
     }
-    return new Response(bytes, { status: 200, headers: reportHeaders(id, contentType, contentLength) });
+    return new Response(bytes, { status: 200, headers: reportHeaders(caseId, contentType, contentLength) });
   } catch (err) {
-    if (err instanceof NotConnectedError) {
-      return Response.json({ error: "not_connected", detail: err.message }, { status: 401 });
-    }
-    if (err instanceof KycApiError) {
+    if (err instanceof KycApiError && err.status !== 429) {
       const { detail } = describeReportFailure(err.status, err.body);
       return Response.json(
         { error: "KYC API error", status: err.status, detail },
         { status: err.status },
       );
     }
-    const message = err instanceof Error ? err.message : String(err);
-    return Response.json({ error: "BFF error", detail: message }, { status: 500 });
+    return errorReply(err);
   }
 }
