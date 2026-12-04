@@ -1,5 +1,9 @@
-// The built app, with the real Next.js server, when a token stops working. Run
-// "npm run build" first, then "npm run test:built".
+// The built app, with the real Next.js server, when a token stops working.
+// Run it with "npm run test:built".
+//
+// It builds the app from the current source, in a copy inside .next. In that copy,
+// src/server/staff-login.ts is replaced: everyone is staff, so the check also works
+// after you connect your own staff login. Your own build does not change.
 //
 // "npm test" does not run this. It is here because Next.js replaces fetch() in the
 // server, and the app behaves differently with that one. Only the KYC API is replaced:
@@ -7,15 +11,41 @@
 
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CASE, PERSON_CASE, kycApi, kycFetch } from "./support/kyc-api.mjs";
 
 const SANDBOX = "https://api.knowyourcustomer.dev";
-const server = fileURLToPath(new URL("../.next/standalone/server.js", import.meta.url));
+const root = fileURLToPath(new URL("..", import.meta.url));
+// Inside the app's folder, so that the copy uses the same node_modules.
+const copy = join(root, ".next", "built-check");
+
+/** Build the copy, and return the address of its server.js. */
+function build() {
+  rmSync(copy, { recursive: true, force: true });
+  mkdirSync(copy, { recursive: true });
+  for (const name of readdirSync(root)) {
+    // Names with a dot include .env: your settings must not change the result.
+    if (name.startsWith(".") || ["node_modules", "tests"].includes(name)) continue;
+    cpSync(join(root, name), join(copy, name), { recursive: true });
+  }
+  writeFileSync(join(copy, "src/server/staff-login.ts"), `
+    export type StaffLogin = (request: Request) => Promise<{ id: string } | null>;
+    export const staffLogin: StaffLogin | null = async () => ({ id: "test" });
+  `);
+  const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
+  const { status, stdout, stderr } = spawnSync(process.execPath, [next, "build"], {
+    cwd: copy, encoding: "utf8", env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
+  });
+  assert.equal(status, 0, `the build failed: ${stdout}${stderr}`);
+  const { relativeAppDir } = JSON.parse(readFileSync(join(copy, ".next/required-server-files.json"), "utf8"));
+  return join(copy, ".next/standalone", relativeAppDir, "server.js");
+}
 
 const listen = async (http) => {
   http.listen(0, "127.0.0.1");
@@ -26,7 +56,7 @@ const listen = async (http) => {
 let api, app, address;
 let output = "";
 before(async () => {
-  assert.ok(existsSync(server), 'run "npm run build" first');
+  const server = build();
   api = createServer(async (req, res) => {
     const parts = [];
     for await (const part of req) parts.push(part);
@@ -57,8 +87,9 @@ before(async () => {
     await new Promise((r) => setTimeout(r, 100));
   }
 });
-after(() => {
-  app?.kill();
+after(async () => {
+  if (app && app.exitCode === null && app.kill()) await once(app, "exit");
+  rmSync(copy, { recursive: true, force: true });
   api?.closeAllConnections();
   api?.close();
 });
