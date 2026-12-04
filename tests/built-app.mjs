@@ -12,32 +12,45 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CASE, PERSON_CASE, kycApi, kycFetch } from "./support/kyc-api.mjs";
 
 const SANDBOX = "https://api.knowyourcustomer.dev";
 const root = fileURLToPath(new URL("..", import.meta.url));
-// Inside the app's folder, so that the copy uses the same node_modules.
-const copy = join(root, ".next", "built-check");
+let copy;
 
 /** Build the copy, and return the address of its server.js. */
-function build() {
-  rmSync(copy, { recursive: true, force: true });
-  mkdirSync(copy, { recursive: true });
+async function build() {
+  // With a linked node_modules, Next.js puts files outside its output folder, and
+  // .next/standalone/server.js does not start.
+  const modules = lstatSync(join(root, "node_modules"), { throwIfNoEntry: false });
+  assert.ok(!modules?.isSymbolicLink(), 'node_modules is a symbolic link: use a real folder ("npm ci")');
+  // Inside the app's folder, so that the copy uses the same node_modules. Each run has
+  // its own copy. If you stop a run, its copy stays until the next "npm run build".
+  mkdirSync(join(root, ".next"), { recursive: true });
+  copy = realpathSync(mkdtempSync(join(root, ".next", "built-check-")));
   for (const name of readdirSync(root)) {
     // Names with a dot include .env: your settings must not change the result.
     if (name.startsWith(".") || ["node_modules", "tests"].includes(name)) continue;
-    cpSync(join(root, name), join(copy, name), { recursive: true });
+    // "dereference" copies what a symbolic link points to, and not the link. In Node 22,
+    // cpSync() does that only for the first folder.
+    await cp(join(root, name), join(copy, name), { recursive: true, dereference: true });
   }
-  writeFileSync(join(copy, "src/server/staff-login.ts"), `
+  // This login accepts everyone, so it must never reach your own file through a link:
+  // the folder has to be in the copy, and the file is a new one.
+  const login = join(copy, "src/server/staff-login.ts");
+  assert.equal(realpathSync(dirname(login)), dirname(login), "src/server is not inside the copy");
+  rmSync(login);
+  writeFileSync(login, `
     export type StaffLogin = (request: Request) => Promise<{ id: string } | null>;
     export const staffLogin: StaffLogin | null = async () => ({ id: "test" });
-  `);
+  `, { flag: "wx" });
   const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
   const { status, stdout, stderr } = spawnSync(process.execPath, [next, "build"], {
     cwd: copy, encoding: "utf8", env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
@@ -56,7 +69,7 @@ const listen = async (http) => {
 let api, app, address;
 let output = "";
 before(async () => {
-  const server = build();
+  const server = await build();
   api = createServer(async (req, res) => {
     const parts = [];
     for await (const part of req) parts.push(part);
@@ -89,7 +102,7 @@ before(async () => {
 });
 after(async () => {
   if (app && app.exitCode === null && app.kill()) await once(app, "exit");
-  rmSync(copy, { recursive: true, force: true });
+  if (copy) rmSync(copy, { recursive: true, force: true });
   api?.closeAllConnections();
   api?.close();
 });
